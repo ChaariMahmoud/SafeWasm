@@ -2541,7 +2541,7 @@ namespace WasmToBoogie.Conversion
 
             // invariant 0 <= $sp
             loopInvs.Add(
-                new BoogieBinaryOperation(BoogieBinaryOperation.Opcode.LE, IntLit(0), Id("$sp"))
+                new BoogieBinaryOperation(BoogieBinaryOperation.Opcode.EQ, IntLit(0), Id("$sp"))
             );
 
             // invariants métier
@@ -2567,43 +2567,163 @@ namespace WasmToBoogie.Conversion
             return (proc, impl);
         }
 
-     private WasmFunction ResolveHarnessEntryPoint(WasmModule module)
+private WasmFunction ResolveHarnessEntryPoint(WasmModule module)
 {
     string requested = requestedEntryPoint!.Trim();
-
-    if (requested.StartsWith("$", StringComparison.Ordinal))
-        requested = requested.Substring(1);
 
     if (requested.Length == 0)
         throw new ArgumentException("The entry-point name cannot be empty.");
 
-    var matches = module.Functions
-        .Where(function =>
-            string.Equals(
-                function.Name.StartsWith("$", StringComparison.Ordinal)
-                    ? function.Name.Substring(1)
-                    : function.Name,
-                requested,
+    static string Normalize(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return "";
+
+        return name.StartsWith("$", StringComparison.Ordinal)
+            ? name.Substring(1)
+            : name;
+    }
+
+    WasmFunction ResolveDefinedFunction(string name)
+    {
+        var matches = module.Functions
+            .Where(function => string.Equals(
+                Normalize(function.Name),
+                Normalize(name),
                 StringComparison.Ordinal
-            )
-        )
+            ))
+            .ToList();
+
+        if (matches.Count != 1)
+        {
+            throw new InvalidOperationException(
+                $"Cannot resolve defined WAT function '{name}': "
+                + $"{matches.Count} matches."
+            );
+        }
+
+        return matches[0];
+    }
+
+    // Priorité au nom exporté exact.
+    var exports = module.Exports
+        .Where(export => string.Equals(
+            export.ExportName,
+            requested,
+            StringComparison.Ordinal
+        ))
         .ToList();
 
-    if (matches.Count != 1)
+    if (exports.Count > 1)
     {
-        string available = string.Join(
-            ", ",
-            module.Functions.Select(function => function.Name)
-        );
-
         throw new InvalidOperationException(
-            $"Expected exactly one defined WAT function named '{requested}', "
-            + $"but found {matches.Count}. "
-            + $"Available functions: {available}"
+            $"Ambiguous export name '{requested}'."
         );
     }
 
-    return matches[0];
+    if (exports.Count == 1)
+    {
+        var export = exports[0];
+
+        if (export.Kind != WasmExportKind.Func)
+        {
+            throw new InvalidOperationException(
+                $"Export '{requested}' is not a function."
+            );
+        }
+
+        // L'indice utilise l'espace complet : imports + fonctions définies.
+        if (export.Index.HasValue)
+        {
+            var references = module.FunctionIndexSpace
+                .Where(reference => reference.Index == export.Index.Value)
+                .ToList();
+
+            if (references.Count != 1)
+            {
+                throw new InvalidOperationException(
+                    $"Export '{requested}' refers to invalid function index "
+                    + $"{export.Index.Value}."
+                );
+            }
+
+            var reference = references[0];
+
+            if (reference.IsImport)
+            {
+                throw new InvalidOperationException(
+                    $"Export '{requested}' refers to an imported function. "
+                    + "A targeted harness currently requires a defined function."
+                );
+            }
+
+            if (reference.Function == null)
+            {
+                throw new InvalidOperationException(
+                    $"Export '{requested}' has no resolved function body."
+                );
+            }
+
+            Console.WriteLine(
+                $"Entry point: export '{requested}' -> "
+                + reference.Function.Name
+            );
+
+            return reference.Function;
+        }
+
+        if (!string.IsNullOrWhiteSpace(export.InternalName))
+        {
+            var function = ResolveDefinedFunction(export.InternalName);
+
+            Console.WriteLine(
+                $"Entry point: export '{requested}' -> {function.Name}"
+            );
+
+            return function;
+        }
+
+        throw new InvalidOperationException(
+            $"Export '{requested}' has neither a function index "
+            + "nor an internal function name."
+        );
+    }
+
+    // Aucun export correspondant : conserve la sélection par nom interne.
+    var internalMatches = module.Functions
+        .Where(function => string.Equals(
+            Normalize(function.Name),
+            Normalize(requested),
+            StringComparison.Ordinal
+        ))
+        .ToList();
+
+    if (internalMatches.Count == 1)
+    {
+        Console.WriteLine(
+            $"Entry point: internal function '{internalMatches[0].Name}'"
+        );
+
+        return internalMatches[0];
+    }
+
+    string availableExports = string.Join(
+        ", ",
+        module.Exports
+            .Where(export => export.Kind == WasmExportKind.Func)
+            .Select(export => export.ExportName)
+    );
+
+    string availableFunctions = string.Join(
+        ", ",
+        module.Functions.Select(function => function.Name)
+    );
+
+    throw new InvalidOperationException(
+        $"Cannot uniquely resolve entry point '{requested}'. "
+        + $"Function exports: [{availableExports}]. "
+        + $"Defined functions: [{availableFunctions}]."
+    );
 }
 
 private (BoogieProcedure proc, BoogieImplementation impl)
