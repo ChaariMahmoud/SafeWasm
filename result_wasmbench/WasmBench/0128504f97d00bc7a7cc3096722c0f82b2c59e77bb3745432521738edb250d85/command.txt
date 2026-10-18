@@ -1,0 +1,23 @@
+[translation] cwd=/home/chaari/SafeWasm
+{
+  "executable": "dotnet",
+  "arguments": [
+    "/home/chaari/SafeWasm/bin/Debug/SafeWasm.dll",
+    "--wasm",
+    "/home/chaari/SafeWasm/benchmarks/wat_small_500/0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85.wat",
+    "--no-verify"
+  ]
+}
+[boogie] cwd=/home/chaari/SafeWasm
+{
+  "executable": "/usr/local/bin/boogie",
+  "arguments": [
+    "/proc:BoogieEntry_*",
+    "/timeLimit:7200",
+    "/trace",
+    "/traceTimes",
+    "/tracePOs",
+    "/vcsSplitOnEveryAssert",
+    "/home/chaari/SafeWasm/result_wasmbench/WasmBench/0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85/0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85.bpl"
+  ]
+}

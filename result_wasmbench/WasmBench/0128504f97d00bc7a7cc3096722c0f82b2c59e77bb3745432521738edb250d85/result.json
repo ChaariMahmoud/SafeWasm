@@ -1,0 +1,11 @@
+{
+  "Dataset": "WasmBench",
+  "WatFile": "0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85.wat",
+  "Status": "FAILURE",
+  "Phase": "verification",
+  "TranslationSeconds": 0.2470444,
+  "VerificationSeconds": 0.1382623,
+  "ThresholdSeconds": 1000,
+  "Reason": "no_valid_verification_summary; exit_code=0",
+  "ResultDirectory": "/home/chaari/SafeWasm/result_wasmbench/WasmBench/0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85"
+}

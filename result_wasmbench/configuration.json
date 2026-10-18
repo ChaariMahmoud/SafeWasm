@@ -1,0 +1,27 @@
+{
+  "root": "/home/chaari/SafeWasm",
+  "tool": "/home/chaari/SafeWasm/bin/Debug/SafeWasm.dll",
+  "boogie": "/usr/local/bin/boogie",
+  "boogieOut": "/home/chaari/SafeWasm/BoogieOutputs",
+  "translationLimit": 600,
+  "Thresholds": [
+    1000,
+    3200,
+    7200
+  ],
+  "datasets": {
+    "WasmBench": "/home/chaari/SafeWasm/benchmarks/wat_small_500"
+  },
+  "entries": {},
+  "arguments": [
+    "--tool",
+    "bin/Debug/SafeWasm.dll",
+    "--boogie",
+    "/usr/local/bin/boogie",
+    "--dataset",
+    "WasmBench=benchmarks/wat_small_500",
+    "--out",
+    "result_wasmbench"
+  ],
+  "startedUtc": "2026-10-18T15:27:44.4476061+00:00"
+}

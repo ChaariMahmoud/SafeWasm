@@ -1,0 +1,2 @@
+dataset,wat_file,status,phase,translation_seconds,verification_seconds,threshold_seconds,reason,result_directory
+"WasmBench","0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85.wat",FAILURE,verification,0.247044,0.138262,1000,"no_valid_verification_summary; exit_code=0","/home/chaari/SafeWasm/result_wasmbench/WasmBench/0128504f97d00bc7a7cc3096722c0f82b2c59e77bb3745432521738edb250d85"
