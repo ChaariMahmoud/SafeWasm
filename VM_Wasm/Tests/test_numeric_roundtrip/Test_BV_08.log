@@ -1,0 +1,28 @@
+>>> Becoming sentient   [-5.05E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_numeric_roundtrip.bpl
+>>> Starting resolution   [0.0735422 s]
+>>> Starting typechecking   [0.1116476 s]
+Coalescing blocks...
+Inlining...
+
+Verifying Test_BV_08_LemmaRoundTrip ...
+>>> Starting implementation verification   [0.2772145 s]
+>>> Starting live variable analysis   [0.2886595 s]
+[TRACE] Using prover: z3
+>>> Finished implementation verification   [0.4545081 s]
+>>> Starting implementation verification   [0.4570685 s]
+>>> Starting live variable analysis   [0.4573621 s]
+  [0.065 s, solver resource count: 21409, 1 proof obligation]  verified
+
+Verifying Test_BV_08_KeepBV_WithLemma ...
+    checking split 1/3 (line 132), 0.00%, (cost:4/1 last) ...
+      --> split #1 done,  [0.1638723 s] Valid
+    checking split 2/3 (line 135), 32.08%, (cost:4/1 last) ...
+      --> split #2 done,  [0.0134742 s] Valid
+    checking split 3/3 (line 136), 65.41%, (cost:5/1 last) ...
+      --> split #3 done,  [0.0126138 s] Valid
+>>> Finished implementation verification   [0.679936 s]
+  [0.190 s, solver resource count: 517752, 3 proof obligations]  verified
+
+Boogie program verifier finished with 2 verified, 0 errors

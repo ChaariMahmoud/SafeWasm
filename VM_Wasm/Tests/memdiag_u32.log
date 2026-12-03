@@ -1,0 +1,25 @@
+>>> Becoming sentient   [-2.86E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_bitwise_memoire.bpl
+>>> Starting resolution   [0.0456509 s]
+>>> Starting typechecking   [0.0670838 s]
+Coalescing blocks...
+Inlining...
+
+Verifying MemDiag_01_WriteReadUnsigned ...
+>>> Starting implementation verification   [0.1648678 s]
+>>> Starting live variable analysis   [0.1711766 s]
+[TRACE] Using prover: z3
+>>> Finished implementation verification   [120.2764971 s]
+>>> Starting implementation verification   [120.2982073 s]
+>>> Starting live variable analysis   [120.2984489 s]
+  [120.031 s, solver resource count: 57225535, 1 proof obligation]  error
+test_bitwise_memoire.bpl(162,3): Error: this assertion could not be proved
+Execution trace:
+    test_bitwise_memoire.bpl(159,9): anon0
+
+Verifying MemDiag_02_SignedNormalize ...
+>>> Finished implementation verification   [120.3317044 s]
+  [0.025 s, solver resource count: 94822, 1 proof obligation]  verified
+
+Boogie program verifier finished with 1 verified, 1 error

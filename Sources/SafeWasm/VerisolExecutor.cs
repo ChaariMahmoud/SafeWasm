@@ -17,6 +17,7 @@ namespace VeriSolRunner
 
     internal class VeriSolExecutor
     {
+        public string? VmContractsPath { get; set; }
         public string? HarnessFile { get; set; }
         public string? HarnessProcedure { get; set; }
         private string SolidityFilePath;
@@ -99,6 +100,13 @@ namespace VeriSolRunner
 
         public int Execute()
         {
+            if (VmContractsPath != null)
+                outFileName = Path.Combine("BoogieOutputs", ContractName + "_program.bpl");
+            if (VmContractsPath != null && Path.GetFullPath(outFileName) == Path.GetFullPath(VmContractsPath))
+            {
+                Console.Error.WriteLine("Program output and shared runtime must use different paths.");
+                return 1;
+            }
             CleanupOldOutputFiles();
 
             if (this.program == null)
@@ -225,10 +233,11 @@ private bool FindProof()
         "/traceTimes",
         "/tracePOs",
         "/vcsSplitOnEveryAssert",
-        outFileName,
     };
 
-    // Boogie lit les deux fichiers comme un même programme.
+    if (VmContractsPath != null)
+        boogieArgs.Add(VmContractsPath);
+    boogieArgs.Add(outFileName);
     if (HarnessFile != null)
         boogieArgs.Add(HarnessFile);
 

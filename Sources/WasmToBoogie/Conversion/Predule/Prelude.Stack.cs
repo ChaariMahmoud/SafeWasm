@@ -100,7 +100,7 @@ body.AddStatement(new BoogieAssignCmd(Id("$tmp3"), UndefValue()));
                 new BoogieFormalParam(new BoogieTypedIdent("val", WasmValueBoogieType())),
             };
 
-            var attrs = new List<BoogieAttribute> { new BoogieAttribute("inline", 1) };
+           var attrs = new List<BoogieAttribute>();
 
             var modifies = new List<BoogieGlobalVariable>
             {
@@ -171,7 +171,7 @@ body.AddStatement(new BoogieAssignCmd(Id("$tmp3"), UndefValue()));
 
         private static void AddPopToTmp(BoogieProgram program, string procName, string tmpGlobal)
         {
-            var attrs = new List<BoogieAttribute> { new BoogieAttribute("inline", 1) };
+           var attrs = new List<BoogieAttribute>();
 
             var modifies = new List<BoogieGlobalVariable>
             {
@@ -237,7 +237,8 @@ body.AddStatement(new BoogieAssignCmd(Id("$tmp3"), UndefValue()));
 
         private static void AddPop(BoogieProgram program)
         {
-            var attrs = new List<BoogieAttribute> { new BoogieAttribute("inline", 1) };
+            var attrs = new List<BoogieAttribute>();
+        
 
             var modifies = new List<BoogieGlobalVariable>
             {

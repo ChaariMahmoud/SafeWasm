@@ -1,0 +1,29 @@
+>>> Becoming sentient   [-2.67E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_bitwise_memoire.bpl
+>>> Starting resolution   [0.0406618 s]
+>>> Starting typechecking   [0.0611679 s]
+Coalescing blocks...
+Inlining...
+
+Verifying MemStep_04_ExplicitChain ...
+>>> Starting implementation verification   [0.1545291 s]
+>>> Starting live variable analysis   [0.1598535 s]
+[TRACE] Using prover: z3
+    checking split 1/5 (line 218), 0.00%, (cost:4/1 last) ...
+      --> split #1 done,  [0.0291606 s] Valid
+    checking split 2/5 (line 220), 18.97%, (cost:5/1 last) ...
+      --> split #2 done,  [0.066849 s] Valid
+    checking split 3/5 (line 221), 38.67%, (cost:5/1 last) ...
+      --> split #3 done,  [120.0094066 s] TimeOut
+    checking split 4/5 (line 222), 48.51%, (cost:5/1 last) ...
+      --> split #4 done,  [0.0115517 s] Valid
+    checking split 5/5 (line 223), 74.02%, (cost:5/1 last) ...
+      --> split #5 done,  [0.0101513 s] Valid
+>>> Finished implementation verification   [120.3808641 s]
+  [120.127 s, solver resource count: 70027403, 5 proof obligations]  error
+test_bitwise_memoire.bpl(221,3): Error: this assertion could not be proved
+Execution trace:
+    test_bitwise_memoire.bpl(213,11): anon0
+
+Boogie program verifier finished with 0 verified, 1 error

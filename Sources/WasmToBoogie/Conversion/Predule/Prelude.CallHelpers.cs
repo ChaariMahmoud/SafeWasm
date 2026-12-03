@@ -52,7 +52,7 @@ namespace WasmToBoogie.Conversion
             );
 
             // forall i:int :: $stack[i] == old($stack)[i]
-            var qi = new BoogieIdentifierExpr("i");
+/*            var qi = new BoogieIdentifierExpr("i");
             ensures.Add(
                 new BoogieQuantifiedExpr(
                     isForall: true,
@@ -67,7 +67,7 @@ namespace WasmToBoogie.Conversion
                         )
                     )
                 )
-            );
+            );*/
 
             // ensures a_i == old($stack)[ old($sp) - (n - i + 1) ]
             for (int i = 1; i <= n; i++)
@@ -93,16 +93,16 @@ namespace WasmToBoogie.Conversion
                 $"popArgs{n}",
                 new(),
                 outs,
-                new() { new BoogieAttribute("inline", 1) },
+                new List<BoogieAttribute>(),
                 new()
                 {
                     new BoogieGlobalVariable(new BoogieTypedIdent("$sp", BoogieType.Int)),
-                    new BoogieGlobalVariable(
+/*                    new BoogieGlobalVariable(
                         new BoogieTypedIdent(
                             "$stack",
                             new BoogieMapType(BoogieType.Int, WasmValueBoogieType())
                         )
-                    ),
+                    ),*/
                 },
                 requires,
                 ensures
@@ -178,7 +178,7 @@ namespace WasmToBoogie.Conversion
                 $"popDiscard{n}",
                 new(),
                 new(),
-                new() { new BoogieAttribute("inline", 1) },
+                new List<BoogieAttribute>(),
                 new() { new BoogieGlobalVariable(new BoogieTypedIdent("$sp", BoogieType.Int)) },
                 requires,
                 ensures

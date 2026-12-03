@@ -2380,6 +2380,87 @@ namespace WasmToBoogie.Conversion
             return (proc, impl);
         }
 
+private List<BoogieExpr> GetGlobalRepresentationConstraints(
+    WasmGlobal global,
+    BoogieExpr value
+)
+{
+    var constraints = new List<BoogieExpr>();
+
+    switch (global.ValType)
+    {
+        case "i32":
+            constraints.Add(IsCtor(value, "I32"));
+            constraints.Add(IsU32(I32Value(value)));
+            break;
+
+        case "i64":
+            constraints.Add(IsCtor(value, "I64"));
+            constraints.Add(IsU64(I64Value(value)));
+            break;
+
+        case "f32":
+            constraints.Add(IsCtor(value, "F32"));
+            break;
+
+        case "f64":
+            constraints.Add(IsCtor(value, "F64"));
+            break;
+
+        case "funcref":
+            constraints.Add(
+                new BoogieBinaryOperation(
+                    BoogieBinaryOperation.Opcode.OR,
+                    IsCtor(value, "NullFuncRef"),
+                    IsCtor(value, "FuncRef")
+                )
+            );
+            break;
+
+        case "externref":
+            constraints.Add(
+                new BoogieBinaryOperation(
+                    BoogieBinaryOperation.Opcode.OR,
+                    IsCtor(value, "NullExternRef"),
+                    IsCtor(value, "ExternRef")
+                )
+            );
+            break;
+
+        default:
+            throw new NotSupportedException(
+                $"Unsupported global type: {global.ValType}"
+            );
+    }
+
+    return constraints;
+}
+
+private List<BoogieExpr> GetMutableGlobalRepresentationInvariants(
+    WasmModule module
+)
+{
+    var invariants = new List<BoogieExpr>();
+
+    foreach (var global in module.Globals)
+    {
+        if (!global.IsMutable)
+            continue;
+
+        string key = ResolveGlobalKey(global.Index, global.Name);
+        string boogieName = EnsureGlobalVar(key);
+
+        invariants.AddRange(
+            GetGlobalRepresentationConstraints(
+                global,
+                Id(boogieName)
+            )
+        );
+    }
+
+    return invariants;
+}
+
         private List<BoogieExpr> GetGlobalInvariantExprs()
         {
             var invariants = new List<BoogieExpr>();
@@ -2537,19 +2618,27 @@ namespace WasmToBoogie.Conversion
             if (elseChain != null)
                 loopBody.AppendStmtList(elseChain);
 
-            var loopInvs = new List<BoogieExpr>();
+var loopInvs = new List<BoogieExpr>
+{
+    // Pile vide entre deux appels du harness.
+    Eq(Id("$sp"), Int(0))
+};
 
-            // invariant 0 <= $sp
-            loopInvs.Add(
-                new BoogieBinaryOperation(BoogieBinaryOperation.Opcode.EQ, IntLit(0), Id("$sp"))
-            );
+// Invariants structurels de représentation.
+loopInvs.AddRange(
+    GetMutableGlobalRepresentationInvariants(m)
+);
 
-            // invariants métier
-            loopInvs.AddRange(invs);
-            // integer casting invariants
-            //loopInvs.AddRange(GetIntegerCastingInvariants(m));
+// Invariants métier provenant de WAT+.
+loopInvs.AddRange(invs);
 
-            body.AddStatement(new BoogieWhileCmd(new BoogieLiteralExpr(true), loopBody, loopInvs));
+body.AddStatement(
+    new BoogieWhileCmd(
+        new BoogieLiteralExpr(true),
+        loopBody,
+        loopInvs
+    )
+);
 
             var mods = BuildAllMutableGlobalModSet(m);
 
@@ -2567,239 +2656,213 @@ namespace WasmToBoogie.Conversion
             return (proc, impl);
         }
 
-private WasmFunction ResolveHarnessEntryPoint(WasmModule module)
-{
-    string requested = requestedEntryPoint!.Trim();
-
-    if (requested.Length == 0)
-        throw new ArgumentException("The entry-point name cannot be empty.");
-
-    static string Normalize(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return "";
-
-        return name.StartsWith("$", StringComparison.Ordinal)
-            ? name.Substring(1)
-            : name;
-    }
-
-    WasmFunction ResolveDefinedFunction(string name)
-    {
-        var matches = module.Functions
-            .Where(function => string.Equals(
-                Normalize(function.Name),
-                Normalize(name),
-                StringComparison.Ordinal
-            ))
-            .ToList();
-
-        if (matches.Count != 1)
+        private WasmFunction ResolveHarnessEntryPoint(WasmModule module)
         {
-            throw new InvalidOperationException(
-                $"Cannot resolve defined WAT function '{name}': "
-                + $"{matches.Count} matches."
-            );
-        }
+            string requested = requestedEntryPoint!.Trim();
 
-        return matches[0];
-    }
+            if (requested.Length == 0)
+                throw new ArgumentException("The entry-point name cannot be empty.");
 
-    // Priorité au nom exporté exact.
-    var exports = module.Exports
-        .Where(export => string.Equals(
-            export.ExportName,
-            requested,
-            StringComparison.Ordinal
-        ))
-        .ToList();
+            static string Normalize(string? name)
+            {
+                if (string.IsNullOrEmpty(name))
+                    return "";
 
-    if (exports.Count > 1)
-    {
-        throw new InvalidOperationException(
-            $"Ambiguous export name '{requested}'."
-        );
-    }
+                return name.StartsWith("$", StringComparison.Ordinal) ? name.Substring(1) : name;
+            }
 
-    if (exports.Count == 1)
-    {
-        var export = exports[0];
+            WasmFunction ResolveDefinedFunction(string name)
+            {
+                var matches = module
+                    .Functions.Where(function =>
+                        string.Equals(
+                            Normalize(function.Name),
+                            Normalize(name),
+                            StringComparison.Ordinal
+                        )
+                    )
+                    .ToList();
 
-        if (export.Kind != WasmExportKind.Func)
-        {
-            throw new InvalidOperationException(
-                $"Export '{requested}' is not a function."
-            );
-        }
+                if (matches.Count != 1)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot resolve defined WAT function '{name}': "
+                            + $"{matches.Count} matches."
+                    );
+                }
 
-        // L'indice utilise l'espace complet : imports + fonctions définies.
-        if (export.Index.HasValue)
-        {
-            var references = module.FunctionIndexSpace
-                .Where(reference => reference.Index == export.Index.Value)
+                return matches[0];
+            }
+
+            // Priorité au nom exporté exact.
+            var exports = module
+                .Exports.Where(export =>
+                    string.Equals(export.ExportName, requested, StringComparison.Ordinal)
+                )
                 .ToList();
 
-            if (references.Count != 1)
+            if (exports.Count > 1)
             {
+                throw new InvalidOperationException($"Ambiguous export name '{requested}'.");
+            }
+
+            if (exports.Count == 1)
+            {
+                var export = exports[0];
+
+                if (export.Kind != WasmExportKind.Func)
+                {
+                    throw new InvalidOperationException($"Export '{requested}' is not a function.");
+                }
+
+                // L'indice utilise l'espace complet : imports + fonctions définies.
+                if (export.Index.HasValue)
+                {
+                    var references = module
+                        .FunctionIndexSpace.Where(reference =>
+                            reference.Index == export.Index.Value
+                        )
+                        .ToList();
+
+                    if (references.Count != 1)
+                    {
+                        throw new InvalidOperationException(
+                            $"Export '{requested}' refers to invalid function index "
+                                + $"{export.Index.Value}."
+                        );
+                    }
+
+                    var reference = references[0];
+
+                    if (reference.IsImport)
+                    {
+                        throw new InvalidOperationException(
+                            $"Export '{requested}' refers to an imported function. "
+                                + "A targeted harness currently requires a defined function."
+                        );
+                    }
+
+                    if (reference.Function == null)
+                    {
+                        throw new InvalidOperationException(
+                            $"Export '{requested}' has no resolved function body."
+                        );
+                    }
+
+                    Console.WriteLine(
+                        $"Entry point: export '{requested}' -> " + reference.Function.Name
+                    );
+
+                    return reference.Function;
+                }
+
+                if (!string.IsNullOrWhiteSpace(export.InternalName))
+                {
+                    var function = ResolveDefinedFunction(export.InternalName);
+
+                    Console.WriteLine($"Entry point: export '{requested}' -> {function.Name}");
+
+                    return function;
+                }
+
                 throw new InvalidOperationException(
-                    $"Export '{requested}' refers to invalid function index "
-                    + $"{export.Index.Value}."
+                    $"Export '{requested}' has neither a function index "
+                        + "nor an internal function name."
                 );
             }
 
-            var reference = references[0];
+            // Aucun export correspondant : conserve la sélection par nom interne.
+            var internalMatches = module
+                .Functions.Where(function =>
+                    string.Equals(
+                        Normalize(function.Name),
+                        Normalize(requested),
+                        StringComparison.Ordinal
+                    )
+                )
+                .ToList();
 
-            if (reference.IsImport)
+            if (internalMatches.Count == 1)
             {
-                throw new InvalidOperationException(
-                    $"Export '{requested}' refers to an imported function. "
-                    + "A targeted harness currently requires a defined function."
-                );
+                Console.WriteLine($"Entry point: internal function '{internalMatches[0].Name}'");
+
+                return internalMatches[0];
             }
 
-            if (reference.Function == null)
-            {
-                throw new InvalidOperationException(
-                    $"Export '{requested}' has no resolved function body."
-                );
-            }
-
-            Console.WriteLine(
-                $"Entry point: export '{requested}' -> "
-                + reference.Function.Name
+            string availableExports = string.Join(
+                ", ",
+                module
+                    .Exports.Where(export => export.Kind == WasmExportKind.Func)
+                    .Select(export => export.ExportName)
             );
 
-            return reference.Function;
-        }
-
-        if (!string.IsNullOrWhiteSpace(export.InternalName))
-        {
-            var function = ResolveDefinedFunction(export.InternalName);
-
-            Console.WriteLine(
-                $"Entry point: export '{requested}' -> {function.Name}"
+            string availableFunctions = string.Join(
+                ", ",
+                module.Functions.Select(function => function.Name)
             );
 
-            return function;
+            throw new InvalidOperationException(
+                $"Cannot uniquely resolve entry point '{requested}'. "
+                    + $"Function exports: [{availableExports}]. "
+                    + $"Defined functions: [{availableFunctions}]."
+            );
         }
 
-        throw new InvalidOperationException(
-            $"Export '{requested}' has neither a function index "
-            + "nor an internal function name."
-        );
-    }
-
-    // Aucun export correspondant : conserve la sélection par nom interne.
-    var internalMatches = module.Functions
-        .Where(function => string.Equals(
-            Normalize(function.Name),
-            Normalize(requested),
-            StringComparison.Ordinal
-        ))
-        .ToList();
-
-    if (internalMatches.Count == 1)
-    {
-        Console.WriteLine(
-            $"Entry point: internal function '{internalMatches[0].Name}'"
-        );
-
-        return internalMatches[0];
-    }
-
-    string availableExports = string.Join(
-        ", ",
-        module.Exports
-            .Where(export => export.Kind == WasmExportKind.Func)
-            .Select(export => export.ExportName)
-    );
-
-    string availableFunctions = string.Join(
-        ", ",
-        module.Functions.Select(function => function.Name)
-    );
-
-    throw new InvalidOperationException(
-        $"Cannot uniquely resolve entry point '{requested}'. "
-        + $"Function exports: [{availableExports}]. "
-        + $"Defined functions: [{availableFunctions}]."
-    );
-}
-
-private (BoogieProcedure proc, BoogieImplementation impl)
-    BuildTargetedBoogieEntry(WasmModule module, WasmFunction function)
-{
-    // Même préfixe : le runner sélectionne déjà BoogieEntry_*.
-    string name = $"BoogieEntry_{contractName}";
-
-    var body = new BoogieStmtList();
-    var locals = new List<BoogieVariable>();
-
-    // Initialisation identique à la harness générique.
-    body.AddStatement(
-        new BoogieCallCmd("initGlobals", new(), new())
-    );
-
-    body.AddStatement(
-        new BoogieCallCmd("InitRuntime", new(), new())
-    );
-
-    // Réutilise la génération typée des arguments existante.
-    EmitHavocPushArgs(function, body);
-
-    body.AddStatement(
-        new BoogieCallCmd(BoogieFuncName(function), new(), new())
-    );
-
-    // Après l'appel : uniquement les résultats restent sur la pile.
-    body.AddStatement(
-        new BoogieAssertCmd(
-            new BoogieBinaryOperation(
-                BoogieBinaryOperation.Opcode.EQ,
-                Id("$sp"),
-                IntLit(function.ResultCount)
-            )
+        private (BoogieProcedure proc, BoogieImplementation impl) BuildTargetedBoogieEntry(
+            WasmModule module,
+            WasmFunction function
         )
-    );
+        {
+            // Même préfixe : le runner sélectionne déjà BoogieEntry_*.
+            string name = $"BoogieEntry_{contractName}";
 
-    if (function.ResultCount > 0)
-    {
-        EnsurePopDiscardProc(function.ResultCount);
+            var body = new BoogieStmtList();
+            var locals = new List<BoogieVariable>();
 
-        body.AddStatement(
-            new BoogieCallCmd(
-                $"popDiscard{function.ResultCount}",
+            // Initialisation identique à la harness générique.
+            body.AddStatement(new BoogieCallCmd("initGlobals", new(), new()));
+
+            body.AddStatement(new BoogieCallCmd("InitRuntime", new(), new()));
+
+            // Réutilise la génération typée des arguments existante.
+            EmitHavocPushArgs(function, body);
+
+            body.AddStatement(new BoogieCallCmd(BoogieFuncName(function), new(), new()));
+
+            // Après l'appel : uniquement les résultats restent sur la pile.
+            body.AddStatement(
+                new BoogieAssertCmd(
+                    new BoogieBinaryOperation(
+                        BoogieBinaryOperation.Opcode.EQ,
+                        Id("$sp"),
+                        IntLit(function.ResultCount)
+                    )
+                )
+            );
+
+            if (function.ResultCount > 0)
+            {
+                EnsurePopDiscardProc(function.ResultCount);
+
+                body.AddStatement(
+                    new BoogieCallCmd($"popDiscard{function.ResultCount}", new(), new())
+                );
+            }
+
+            var proc = new BoogieProcedure(
+                name,
                 new(),
-                new()
-            )
-        );
-    }
+                new(),
+                attributes: null,
+                modSet: BuildAllMutableGlobalModSet(module),
+                pre: new List<BoogieExpr>(),
+                post: GetGlobalInvariantExprs()
+            );
 
-    var proc = new BoogieProcedure(
-        name,
-        new(),
-        new(),
-        attributes: null,
-        modSet: BuildAllMutableGlobalModSet(module),
-        pre: new List<BoogieExpr>(),
-        post: GetGlobalInvariantExprs()
-    );
+            var impl = new BoogieImplementation(name, new(), new(), locals, body, attributes: null);
 
-    var impl = new BoogieImplementation(
-        name,
-        new(),
-        new(),
-        locals,
-        body,
-        attributes: null
-    );
-
-    return (proc, impl);
-}
-
-
-
-
+            return (proc, impl);
+        }
 
         private static void RemoveUnusedLabels(BoogieStmtList body)
         {
@@ -3173,6 +3236,9 @@ private (BoogieProcedure proc, BoogieImplementation impl)
             return null;
         }
 
+private List<BoogieVariable>? currentFunctionBoogieLocals;
+private int loopStackSnapshotCounter;
+
         // État par fonction
         private List<BoogieIdentifierExpr>? currentLocalMap; // arg1..argN, loc1..locM
         private List<string> functionIndexToBoogieName = new();
@@ -3259,26 +3325,26 @@ private (BoogieProcedure proc, BoogieImplementation impl)
                 return ctx.EndLabel;
         }
 
-private readonly string? requestedEntryPoint;
-private readonly bool generateHarness;
+        private readonly string? requestedEntryPoint;
+        private readonly bool generateHarness;
 
-public WasmAstToBoogie(
-    string contractName,
-    string? requestedEntryPoint = null,
-    bool generateHarness = true
-)
-{
-    this.contractName = SanitizeIdentifier(contractName);
-    this.requestedEntryPoint = requestedEntryPoint;
-    this.generateHarness = generateHarness;
+        public WasmAstToBoogie(
+            string contractName,
+            string? requestedEntryPoint = null,
+            bool generateHarness = true
+        )
+        {
+            this.contractName = SanitizeIdentifier(contractName);
+            this.requestedEntryPoint = requestedEntryPoint;
+            this.generateHarness = generateHarness;
 
-    if (!generateHarness && requestedEntryPoint != null)
-    {
-        throw new ArgumentException(
-            "An entry point cannot be selected when harness generation is disabled."
-        );
-    }
-}
+            if (!generateHarness && requestedEntryPoint != null)
+            {
+                throw new ArgumentException(
+                    "An entry point cannot be selected when harness generation is disabled."
+                );
+            }
+        }
 
         // ============================================================
         // Helpers
@@ -3326,20 +3392,42 @@ public WasmAstToBoogie(
                         new BoogieConstant(new BoogieTypedIdent(boogieName, WasmValueBoogieType()))
                     );
 
-                    var init = BuildTypedGlobalInit(g);
+                   // var init = BuildTypedGlobalInit(g);
 
-                    if (init != null)
-                    {
-                        program.Declarations.Add(
-                            new BoogieAxiom(
-                                new BoogieBinaryOperation(
-                                    BoogieBinaryOperation.Opcode.EQ,
-                                    new BoogieIdentifierExpr(boogieName),
-                                    init
-                                )
-                            )
-                        );
-                    }
+                    if (g.IsImported)
+{
+    foreach (var constraint in GetGlobalRepresentationConstraints(
+        g,
+        Id(boogieName)
+    ))
+    {
+        program.Declarations.Add(
+            new BoogieAxiom(constraint)
+        );
+    }
+}
+else
+{
+    var init = BuildTypedGlobalInit(g);
+
+    if (init == null)
+    {
+        throw new NotSupportedException(
+            $"Unsupported initializer for defined global "
+            + $"{g.Name ?? g.Index.ToString()}: {g.InitConst}"
+        );
+    }
+
+    program.Declarations.Add(
+        new BoogieAxiom(
+            new BoogieBinaryOperation(
+                BoogieBinaryOperation.Opcode.EQ,
+                Id(boogieName),
+                init
+            )
+        )
+    );
+}
                 }
                 declaredBoogieGlobals.Add(boogieName);
             }
@@ -3374,6 +3462,94 @@ public WasmAstToBoogie(
             );
         }
 
+        private static void AddInitialMemory(
+            WasmModule module,
+            BoogieStmtList body,
+            List<BoogieGlobalVariable> mods,
+            List<BoogieExpr> post
+        )
+        {
+            // These are initialization facts, never permanent axioms on mutable memory.
+            var memory = new BoogieIdentifierExpr("$mem");
+            mods.Add(
+                new BoogieGlobalVariable(
+                    new BoogieTypedIdent(
+                        "$mem",
+                        new BoogieMapType(BoogieType.Int, new BoogieCtorType("bv8"))
+                    )
+                )
+            );
+            BoogieExpr Number(long n) => new BoogieLiteralExpr(new System.Numerics.BigInteger(n));
+            BoogieExpr ByteValue(byte b) =>
+                new BoogieFunctionCall(
+                    "int_to_bv8",
+                    new List<BoogieExpr> { new BoogieLiteralExpr((int)b) }
+                );
+            BoogieExpr Binary(BoogieBinaryOperation.Opcode op, BoogieExpr l, BoogieExpr r) =>
+                new BoogieBinaryOperation(op, l, r);
+            var address = new BoogieIdentifierExpr("data_init_address");
+            var cell = new BoogieMapSelect(memory, address);
+            var inMemory = Binary(
+                BoogieBinaryOperation.Opcode.AND,
+                Binary(BoogieBinaryOperation.Opcode.LE, Number(0), address),
+                Binary(
+                    BoogieBinaryOperation.Opcode.LT,
+                    address,
+                    Number((long)module.InitialMemoryPages * 65536L)
+                )
+            );
+            var isZero = Binary(BoogieBinaryOperation.Opcode.EQ, cell, ByteValue(0));
+            BoogieExpr ForAll(BoogieExpr predicate) =>
+                new BoogieQuantifiedExpr(
+                    isForall: true,
+                    qvars: new List<BoogieIdentifierExpr> { address },
+                    qvarTypes: new List<BoogieType> { BoogieType.Int },
+                    bodyExpr: predicate,
+                    trigger: new List<BoogieExpr> { cell }
+                );
+
+            body.AddStatement(new BoogieHavocCmd(memory));
+            body.AddStatement(
+                new BoogieAssumeCmd(
+                    ForAll(Binary(BoogieBinaryOperation.Opcode.IMP, inMemory, isZero))
+                )
+            );
+
+            // Last segment wins on overlaps. Flatten the final bytes to avoid
+            // contradictory postconditions for overwritten locations.
+            var finalBytes = new SortedDictionary<long, byte>();
+            BoogieExpr outsideSegments = inMemory;
+            foreach (var segment in module.DataSegments)
+            {
+                long start = segment.Offset;
+                long end = start + segment.Bytes.LongLength;
+                if (end > (long)module.InitialMemoryPages * 65536L)
+                    throw new InvalidOperationException("Data segment outside initial memory.");
+                if (segment.Bytes.Length == 0)
+                    continue;
+                for (int i = 0; i < segment.Bytes.Length; i++)
+                    finalBytes[start + i] = segment.Bytes[i];
+                var outside = Binary(
+                    BoogieBinaryOperation.Opcode.OR,
+                    Binary(BoogieBinaryOperation.Opcode.LT, address, Number(start)),
+                    Binary(BoogieBinaryOperation.Opcode.GE, address, Number(end))
+                );
+                outsideSegments = Binary(
+                    BoogieBinaryOperation.Opcode.AND,
+                    outsideSegments,
+                    outside
+                );
+            }
+            foreach (var entry in finalBytes)
+            {
+                var location = new BoogieMapSelect(memory, Number(entry.Key));
+                var value = ByteValue(entry.Value);
+                body.AddStatement(new BoogieAssignCmd(location, value));
+                post.Add(Binary(BoogieBinaryOperation.Opcode.EQ, location, value));
+            }
+            post.Add(ForAll(Binary(BoogieBinaryOperation.Opcode.IMP, outsideSegments, isZero)));
+        }
+
         private (BoogieProcedure proc, BoogieImplementation impl) BuildInitGlobals(
             WasmModule wasmModule
         )
@@ -3388,8 +3564,15 @@ public WasmAstToBoogie(
                 PreludeOptions.Sections.HasFlag(PreludeSection.Memory)
                 && PreludeOptions.EnableMemory;
 
+            if (wasmModule.HasDefinedMemory && !memEnabled)
+                throw new InvalidOperationException(
+                    "Memory initialization requires the Memory prelude section and EnableMemory=true."
+                );
+
             if (memEnabled)
             {
+                if (wasmModule.HasDefinedMemory)
+                    AddInitialMemory(wasmModule, body, mods, post);
                 mods.Add(
                     new BoogieGlobalVariable(new BoogieTypedIdent("$mem_pages", BoogieType.Int))
                 );
@@ -3663,6 +3846,29 @@ public WasmAstToBoogie(
                 mods.Add(
                     new BoogieGlobalVariable(new BoogieTypedIdent(bname, WasmValueBoogieType()))
                 );
+
+                if (g.IsImported)
+{
+    body.AddStatement(
+        new BoogieHavocCmd(Id(bname))
+    );
+
+    foreach (var constraint in GetGlobalRepresentationConstraints(
+        g,
+        Id(bname)
+    ))
+    {
+        body.AddStatement(
+            new BoogieAssumeCmd(constraint)
+        );
+    }
+
+    post.AddRange(
+        GetGlobalRepresentationConstraints(g, Id(bname))
+    );
+
+    continue;
+}
 
                 var init = BuildTypedGlobalInit(g);
 
@@ -4004,20 +4210,21 @@ public WasmAstToBoogie(
             }
 
             // Construction de l’entrée, une seule fois.
-if (generateHarness)
-{
-    var entry = requestedEntryPoint == null
-        ? BuildBoogieEntry(wasmModule)
-        : BuildTargetedBoogieEntry(
-            wasmModule,
-            ResolveHarnessEntryPoint(wasmModule)
-        );
+            if (generateHarness)
+            {
+                var entry =
+                    requestedEntryPoint == null
+                        ? BuildBoogieEntry(wasmModule)
+                        : BuildTargetedBoogieEntry(
+                            wasmModule,
+                            ResolveHarnessEntryPoint(wasmModule)
+                        );
 
-    p.Declarations.Add(entry.proc);
-    p.Declarations.Add(entry.impl);
-}
+                p.Declarations.Add(entry.proc);
+                p.Declarations.Add(entry.impl);
+            }
 
-return p;
+            return p;
         }
 
         // ============================================================
@@ -4057,18 +4264,15 @@ return p;
                 );
             }
 
-if (currentModule == null)
-{
-    throw new InvalidOperationException(
-        "Cannot build modifies set for an imported function "
-        + "without the current WebAssembly module."
-    );
-}
+            if (currentModule == null)
+            {
+                throw new InvalidOperationException(
+                    "Cannot build modifies set for an imported function "
+                        + "without the current WebAssembly module."
+                );
+            }
 
-var mods =
-    BuildAllMutableGlobalModSet(
-        currentModule
-    );
+            var mods = BuildAllMutableGlobalModSet(currentModule);
 
             var proc = new BoogieProcedure(
                 name,
@@ -4091,6 +4295,8 @@ var mods =
             var outParams = new List<BoogieVariable>();
             var locals = new List<BoogieVariable>();
             var body = new BoogieStmtList();
+            currentFunctionBoogieLocals = locals;
+loopStackSnapshotCounter = 0;
 
             currentFunction = func;
             functionExitLabel = null;
@@ -4142,15 +4348,6 @@ var mods =
             {
                 EnsurePopArgsProc(n);
                 body.AddStatement(
-                    new BoogieAssumeCmd(
-                        new BoogieBinaryOperation(
-                            BoogieBinaryOperation.Opcode.GE,
-                            new BoogieIdentifierExpr("$sp"),
-                            new BoogieLiteralExpr(n)
-                        )
-                    )
-                );
-                body.AddStatement(
                     new BoogieCallCmd($"popArgs{n}", new(), indexToId.Take(n).ToList())
                 );
             }
@@ -4194,19 +4391,14 @@ var mods =
             );
             string funcName = SanitizeFunctionName(func.Name, contractName);
 
-           
-if (currentModule == null)
-{
-    throw new InvalidOperationException(
-        "Cannot build modifies set without the current WebAssembly module."
-    );
-}
+            if (currentModule == null)
+            {
+                throw new InvalidOperationException(
+                    "Cannot build modifies set without the current WebAssembly module."
+                );
+            }
 
-var mods =
-    BuildAllMutableGlobalModSet(
-        currentModule
-    );
-
+            var mods = BuildAllMutableGlobalModSet(currentModule);
 
             var pre = new List<BoogieExpr>();
             var post = new List<BoogieExpr>();
@@ -4252,6 +4444,8 @@ var mods =
             );
 
             // reset état
+            currentFunctionBoogieLocals = null;
+loopStackSnapshotCounter = 0;
             currentLocalMap = null;
             currentFunction = null;
             neededLoopStartLabels = null;
@@ -6590,30 +6784,79 @@ var mods =
                         break;
                     }
 
-                    case LoopNode loop:
-                    {
-                        string? wat =
-                            loop.Label != null && loop.Label.StartsWith("$")
-                                ? loop.Label.Substring(1)
-                                : null;
+case LoopNode loop:
+{
+    if (currentFunctionBoogieLocals == null)
+    {
+        throw new InvalidOperationException(
+            "Cannot translate a loop outside a function."
+        );
+    }
 
-                        var ctx = new LabelContext
-                        {
-                            WatLabel = wat,
-                            IsLoop = true,
-                            StartLabel = GenerateLabel(wat != null ? $"{wat}_start" : "loop_start"),
-                            EndLabel = GenerateLabel(wat != null ? $"{wat}_end" : "loop_end"),
-                        };
-                        labelStack.Push(ctx);
+    string? wat =
+        loop.Label != null && loop.Label.StartsWith("$")
+            ? loop.Label.Substring(1)
+            : null;
 
-                        body.AddStatement(new BoogieSkipCmd(ctx.StartLabel + ":")); // continue
-                        foreach (var child in loop.Body)
-                            TranslateNode(child, body);
-                        body.AddStatement(new BoogieSkipCmd(ctx.EndLabel + ":")); // break
+    var ctx = new LabelContext
+    {
+        WatLabel = wat,
+        IsLoop = true,
+        StartLabel = GenerateLabel(
+            wat != null ? $"{wat}_start" : "loop_start"
+        ),
+        EndLabel = GenerateLabel(
+            wat != null ? $"{wat}_end" : "loop_end"
+        ),
+    };
 
-                        labelStack.Pop();
-                        break;
-                    }
+    string snapshotName =
+        $"loop_sp_{++loopStackSnapshotCounter}";
+
+    currentFunctionBoogieLocals.Add(
+        new BoogieLocalVariable(
+            new BoogieTypedIdent(snapshotName, BoogieType.Int)
+        )
+    );
+
+    // Exécuté à l'entrée de la boucle, pas sur le back-edge.
+    body.AddStatement(
+        new BoogieAssignCmd(
+            Id(snapshotName),
+            Id("$sp")
+        )
+    );
+
+    labelStack.Push(ctx);
+
+    body.AddStatement(
+        new BoogieSkipCmd(ctx.StartLabel + ":")
+    );
+
+    // Préfixe d'assertions à la tête de boucle :
+    // Boogie doit prouver leur établissement et leur préservation.
+    body.AddStatement(
+        new BoogieAssertCmd(
+            Eq(Id("$sp"), Id(snapshotName))
+        )
+    );
+
+    body.AddStatement(
+        new BoogieAssertCmd(
+            Le(Int(0), Id("$sp"))
+        )
+    );
+
+    foreach (var child in loop.Body)
+        TranslateNode(child, body);
+
+    body.AddStatement(
+        new BoogieSkipCmd(ctx.EndLabel + ":")
+    );
+
+    labelStack.Pop();
+    break;
+}
 
                     case BrNode br:
                     {

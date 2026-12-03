@@ -16,8 +16,32 @@
 
     class Program
     {
+        private static readonly string DefaultVmContractsPath =
+            Path.Combine("BoogieOutputs", "vm_wasm_contracts.bpl");
+
         public static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--generate-vm-contracts")
+            {
+                if (args.Length > 2 || (args.Length == 2 && string.IsNullOrWhiteSpace(args[1])))
+                {
+                    Console.Error.WriteLine("Usage: --generate-vm-contracts [output.bpl]");
+                    return 1;
+                }
+                try
+                {
+                    var path = Path.GetFullPath(args.Length == 2 ? args[1] : DefaultVmContractsPath);
+                    WasmToBoogie.Conversion.VmWasmContractsGenerator.WriteTo(path);
+                    Console.WriteLine($"Generated shared Wasm contracts: {path}");
+                    return 0;
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
+                }
+            }
+
             // ✅ Tool configuration and validation mode
             if (args.Length >= 1 && args[0] == "--config")
             {
@@ -116,12 +140,20 @@
                     }
                 }
 
+                string? vmContractsPath;
                 string? requestedEntryPoint;
                 string? harnessFile;
                 string? harnessProcedure;
 
                 try
                 {
+                    var overridePath = ReadOption(args, "--vm-contracts");
+                    vmContractsPath = overridePath != null || args.Contains("--modular")
+                        ? Path.GetFullPath(overridePath ?? DefaultVmContractsPath)
+                        : null;
+                    if (vmContractsPath != null && !File.Exists(vmContractsPath))
+                        throw new ArgumentException($"Missing runtime: {vmContractsPath}. Run --generate-vm-contracts first.");
+
                     requestedEntryPoint = ReadOption(args, "--entry-point");
                     harnessFile = ReadOption(args, "--harness");
                     harnessProcedure = ReadOption(args, "--harness-proc");
@@ -205,6 +237,7 @@
                 );
 
                 Console.WriteLine("✅ WasmToBoogieMain call successful!");
+                executor.VmContractsPath = vmContractsPath;
                 executor.HarnessFile = harnessFile;
                 executor.HarnessProcedure = harnessProcedure;
 
@@ -298,7 +331,10 @@ Console.WriteLine(
             Console.WriteLine("  SafeWasm --wasm <file.wat> [options]");
 
             Console.WriteLine();
+            Console.WriteLine("  SafeWasm --generate-vm-contracts [output.bpl]");
             Console.WriteLine("WebAssembly Options:");
+            Console.WriteLine("  --modular             Link the shared runtime from BoogieOutputs");
+            Console.WriteLine("  --vm-contracts <path> Link the specified shared runtime");
             Console.WriteLine(
                 "  --entry-point <name>  Select the function used to build the verification harness"
             );

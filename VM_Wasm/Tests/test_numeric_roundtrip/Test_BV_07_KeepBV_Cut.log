@@ -1,0 +1,23 @@
+>>> Becoming sentient   [-5.97E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_numeric_roundtrip.bpl
+>>> Starting resolution   [0.0732616 s]
+>>> Starting typechecking   [0.1107726 s]
+Coalescing blocks...
+Inlining...
+
+Verifying Test_BV_07_KeepBV_Cut ...
+>>> Starting implementation verification   [0.2815652 s]
+>>> Starting live variable analysis   [0.294469 s]
+[TRACE] Using prover: z3
+    checking split 1/2 (line 108), 0.00%, (cost:4/1 last) ...
+      --> split #1 done,  [0.2080398 s] Valid
+    checking split 2/2 (line 111), 49.05%, (cost:4/1 last) ...
+      --> split #2 done,  [120.0236943 s] TimeOut
+>>> Finished implementation verification   [120.6509093 s]
+  [120.232 s, solver resource count: 46368107, 2 proof obligations]  error
+test_numeric_roundtrip.bpl(111,3): Error: this assertion could not be proved
+Execution trace:
+    test_numeric_roundtrip.bpl(105,9): anon0
+
+Boogie program verifier finished with 0 verified, 1 error

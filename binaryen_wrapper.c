@@ -179,6 +179,24 @@ EXPORT const char* GetFunctionNameByIndex(BinaryenModuleRef module, int index) {
  * Global enumeration
  * ========================= */
 
+ EXPORT int GetGlobalIsImportedByIndex(
+    BinaryenModuleRef module,
+    int index
+) {
+    if (!module) return -1;
+
+    int count = BinaryenGetNumGlobals(module);
+    if (index < 0 || index >= count) return -1;
+
+    BinaryenGlobalRef global =
+        BinaryenGetGlobalByIndex(module, index);
+
+    if (!global) return -1;
+
+    // Une globale importée n'a pas d'expression d'initialisation.
+    return BinaryenGlobalGetInitExpr(global) == NULL ? 1 : 0;
+}
+
 EXPORT int GetGlobalCount(BinaryenModuleRef module) {
     if (!module) return 0;
     return BinaryenGetNumGlobals(module);

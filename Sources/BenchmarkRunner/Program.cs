@@ -20,7 +20,7 @@ record Result(
 
 class Program
 {
-    static readonly int[] Thresholds = { 1000, 3200, 7200 };
+    static readonly int[] Thresholds = { 1000, 3600, 5400 };
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     static readonly CancellationTokenSource Stop = new();
@@ -100,7 +100,7 @@ SafeWasmBenchmark (.NET 9), à lancer depuis la racine SafeWasm.
   --out CHEMIN                    Défaut : result ; doit être vide ou absent
   --translation-timeout SECONDES  Défaut : 600
   --boogie-arg ARG                Option Boogie supplémentaire, répétable
-Les paliers 1000/3200/7200 s concernent une seule exécution de Boogie.
+Les paliers 1000/3600/5400 s concernent une seule exécution de Boogie.
 Ctrl+C arrête le processus actif et ses enfants. Pas de reprise automatique.
 """
             );
@@ -275,11 +275,11 @@ Ctrl+C arrête le processus actif et ses enfants. Pas de reprise automatique.
                     else
                     {
                         phase = "verification";
-                        // Aucune limite à 1000 ou 3200 : le même processus poursuit son travail.
+                        // Aucune limite à 1000 ou 3600 : le même processus poursuit son travail.
                         var verifyArgs = new List<string>
                         {
                             "/proc:BoogieEntry_*",
-                            "/timeLimit:7200",
+                            "/timeLimit:5400",
                             "/trace",
                             "/traceTimes",
                             "/tracePOs",

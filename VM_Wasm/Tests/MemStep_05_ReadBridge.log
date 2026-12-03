@@ -1,0 +1,16 @@
+>>> Becoming sentient   [-2.7E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_bitwise_memoire.bpl
+>>> Starting resolution   [0.0420067 s]
+>>> Starting typechecking   [0.0637593 s]
+Coalescing blocks...
+Inlining...
+
+Verifying MemStep_05_ReadBridge ...
+>>> Starting implementation verification   [0.1603121 s]
+>>> Starting live variable analysis   [0.1660241 s]
+[TRACE] Using prover: z3
+>>> Finished implementation verification   [0.2511394 s]
+  [0.029 s, solver resource count: 15460, 1 proof obligation]  verified
+
+Boogie program verifier finished with 1 verified, 0 errors

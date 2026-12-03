@@ -171,28 +171,28 @@ namespace WasmToBoogie.Parser
                             Walk(mem.Length);
                         break;
 
-case TableOpNode t:
-{
-    if (t.Index != null)
-        Walk(t.Index);
+                    case TableOpNode t:
+                    {
+                        if (t.Index != null)
+                            Walk(t.Index);
 
-    if (t.Value != null)
-        Walk(t.Value);
+                        if (t.Value != null)
+                            Walk(t.Value);
 
-    if (t.Delta != null)
-        Walk(t.Delta);
+                        if (t.Delta != null)
+                            Walk(t.Delta);
 
-    if (t.Destination != null)
-        Walk(t.Destination);
+                        if (t.Destination != null)
+                            Walk(t.Destination);
 
-    if (t.Source != null)
-        Walk(t.Source);
+                        if (t.Source != null)
+                            Walk(t.Source);
 
-    if (t.Length != null)
-        Walk(t.Length);
+                        if (t.Length != null)
+                            Walk(t.Length);
 
-    break;
-}
+                        break;
+                    }
 
                     case GlobalSetNode gs:
                         if (gs.Value != null)
@@ -260,6 +260,27 @@ case TableOpNode t:
             var module = new WasmModule();
             module.Spec = extractedSpec;
             ParseModuleImportsExportsAndTypes(watText, module);
+
+            Console.WriteLine(
+    $"[DEBUG] WAT: {Path.GetFullPath(filePath)}"
+);
+
+foreach (var import in module.Imports)
+{
+    Console.WriteLine(
+        $"[DEBUG] Import: "
+        + $"module={import.ModuleName}, "
+        + $"field={import.FieldName}, "
+        + $"internal={import.InternalName}, "
+        + $"kind={import.Kind}, "
+        + $"kindValue={(int)import.Kind}"
+    );
+}
+            ParseInitialMemoryFromBinary(wasmPath, module);
+            if (Tokenize(watText).Any(t => t == "memory.init" || t == "data.drop"))
+                throw new NotSupportedException(
+                    "memory.init/data.drop require passive-segment semantics, not supported yet."
+                );
             AddFunctionImportsToIndexSpace(module);
 
             if (module.Spec != null)
@@ -289,12 +310,18 @@ case TableOpNode t:
                 }
                 catch { }
 
-                bool mut = false;
-                try
-                {
-                    mut = GetGlobalIsMutableByIndex(modulePtr, gi);
-                }
-                catch { }
+bool mut = GetGlobalIsMutableByIndex(modulePtr, gi) != 0;
+
+int importStatus = GetGlobalIsImportedByIndex(modulePtr, gi);
+
+if (importStatus != 0 && importStatus != 1)
+{
+    throw new InvalidOperationException(
+        $"Cannot determine whether global {gi} is imported."
+    );
+}
+
+bool isImported = importStatus == 1;
 
                 string valType = "i32";
                 IntPtr typePtr = IntPtr.Zero;
@@ -314,30 +341,38 @@ case TableOpNode t:
                         FreeCString(typePtr);
                 }
 
-                string? init = null;
-                IntPtr initPtr = IntPtr.Zero;
-                try
-                {
-                    initPtr = GetGlobalInitConstByIndex(modulePtr, gi);
-                    init = initPtr != IntPtr.Zero ? Marshal.PtrToStringAnsi(initPtr) : null;
-                }
-                catch { }
-                finally
-                {
-                    if (initPtr != IntPtr.Zero)
-                        FreeCString(initPtr);
-                }
+string? init = null;
 
-                module.Globals.Add(
-                    new WasmGlobal
-                    {
-                        Index = gi,
-                        Name = gName,
-                        IsMutable = mut,
-                        ValType = valType,
-                        InitConst = init,
-                    }
-                );
+if (!isImported)
+{
+    IntPtr initPtr = IntPtr.Zero;
+
+    try
+    {
+        initPtr = GetGlobalInitConstByIndex(modulePtr, gi);
+
+        init = initPtr != IntPtr.Zero
+            ? Marshal.PtrToStringAnsi(initPtr)
+            : null;
+    }
+    finally
+    {
+        if (initPtr != IntPtr.Zero)
+            FreeCString(initPtr);
+    }
+}
+
+module.Globals.Add(
+    new WasmGlobal
+    {
+        Index = gi,
+        Name = gName,
+        IsMutable = mut,
+        IsImported = isImported,
+        ValType = valType,
+        InitConst = init,
+    }
+);
 
                 if (!string.IsNullOrEmpty(gName))
                     module.GlobalIndexByName[gName!] = gi;
@@ -353,79 +388,57 @@ case TableOpNode t:
 
             Log($"🔢 Number of functions: {fnCount}");
             var originalWatTokens = Tokenize(watText);
-            int importedFunctionCount =
-    module.Imports.Count(
-        import =>
-            import.Kind
-            == WasmImportKind.Func
-    );
+            int importedFunctionCount = module.Imports.Count(import =>
+                import.Kind == WasmImportKind.Func
+            );
 
-Log(
-    $"📥 Imported functions in function index space: "
-    + importedFunctionCount
-);
+            Log($"📥 Imported functions in function index space: " + importedFunctionCount);
             for (int fi = 0; fi < fnCount; fi++)
             {
+                if (fi < importedFunctionCount)
+                {
+                    string? binaryenImportName = null;
 
-                    if (fi < importedFunctionCount)
-    {
-        string? binaryenImportName = null;
+                    try
+                    {
+                        IntPtr importedNamePtr = GetFunctionNameByIndex(modulePtr, fi);
 
-        try
-        {
-            IntPtr importedNamePtr =
-                GetFunctionNameByIndex(
-                    modulePtr,
-                    fi
-                );
+                        if (importedNamePtr != IntPtr.Zero)
+                        {
+                            string? importedName = Marshal.PtrToStringAnsi(importedNamePtr);
 
-            if (importedNamePtr != IntPtr.Zero)
-            {
-                string? importedName =
-                    Marshal.PtrToStringAnsi(
-                        importedNamePtr
+                            if (!string.IsNullOrEmpty(importedName))
+                            {
+                                binaryenImportName = importedName.StartsWith(
+                                    "$",
+                                    StringComparison.Ordinal
+                                )
+                                    ? importedName
+                                    : "$" + importedName;
+                            }
+                        }
+                    }
+                    catch { }
+
+                    if (!string.IsNullOrEmpty(binaryenImportName))
+                    {
+                        module.FunctionIndexByName[binaryenImportName] = fi;
+                    }
+
+                    string originalImportName =
+                        fi < module.FunctionIndexSpace.Count
+                            ? module.FunctionIndexSpace[fi].Name ?? "<anonymous import>"
+                            : "<unknown import>";
+
+                    Log(
+                        $"⏭️ Skipping imported function "
+                            + $"at Binaryen index {fi}: "
+                            + $"{binaryenImportName ?? "<no Binaryen name>"} "
+                            + $"-> {originalImportName}"
                     );
 
-                if (!string.IsNullOrEmpty(importedName))
-                {
-                    binaryenImportName =
-                        importedName.StartsWith(
-                            "$",
-                            StringComparison.Ordinal
-                        )
-                            ? importedName
-                            : "$" + importedName;
+                    continue;
                 }
-            }
-        }
-        catch
-        {
-        
-        }
-
-
-        if (!string.IsNullOrEmpty(binaryenImportName))
-        {
-            module.FunctionIndexByName[
-                binaryenImportName
-            ] = fi;
-        }
-
-        string originalImportName =
-            fi < module.FunctionIndexSpace.Count
-                ? module.FunctionIndexSpace[fi].Name
-                    ?? "<anonymous import>"
-                : "<unknown import>";
-
-        Log(
-            $"⏭️ Skipping imported function "
-            + $"at Binaryen index {fi}: "
-            + $"{binaryenImportName ?? "<no Binaryen name>"} "
-            + $"-> {originalImportName}"
-        );
-
-        continue;
-    }
 
                 // optional: function name
                 string? funcName = null;
@@ -522,14 +535,9 @@ Log(
                 for (int k = 0; k < func.ParamCount + func.LocalCount; k++)
                     func.LocalIndexByName["$" + k] = k;
 
-int definedFunctionOrdinal =
-    fi - importedFunctionCount;
+                int definedFunctionOrdinal = fi - importedFunctionCount;
 
-PopulateFunctionSignature(
-    originalWatTokens,
-    func,
-    definedFunctionOrdinal
-);
+                PopulateFunctionSignature(originalWatTokens, func, definedFunctionOrdinal);
 
                 bool missingParameterTypes = func.ParamTypes.Count != func.ParamCount;
 
@@ -852,282 +860,193 @@ PopulateFunctionSignature(
                     }
 
                     ExpectToken(tokens, ref index, ")");
-                }else if (head == "elem")
-{
-    var segment =
-        new WasmElementSegment();
+                }
+                else if (head == "elem")
+                {
+                    var segment = new WasmElementSegment();
 
-    // Nom optionnel du segment :
-    // (elem $segmentName (i32.const 0) ...)
-    //
-    // On vérifie que le token suivant est "(" pour ne pas
-    // confondre le nom du segment avec une fonction cible.
-    if (
-        index + 1 < tokens.Count
-        && tokens[index].StartsWith(
-            "$",
-            StringComparison.Ordinal
-        )
-        && tokens[index + 1] == "("
-    )
-    {
-        segment.Name = tokens[index];
-        index++;
-    }
+                    // Nom optionnel du segment :
+                    // (elem $segmentName (i32.const 0) ...)
+                    //
+                    // On vérifie que le token suivant est "(" pour ne pas
+                    // confondre le nom du segment avec une fonction cible.
+                    if (
+                        index + 1 < tokens.Count
+                        && tokens[index].StartsWith("$", StringComparison.Ordinal)
+                        && tokens[index + 1] == "("
+                    )
+                    {
+                        segment.Name = tokens[index];
+                        index++;
+                    }
 
-    // Segment déclaratif :
-    // (elem declare func $f)
-    //
-    // Il rend ref.func valide, mais n’initialise aucune table.
-    if (
-        index < tokens.Count
-        && tokens[index] == "declare"
-    )
-    {
-        segment.IsActive = false;
-        index++;
+                    // Segment déclaratif :
+                    // (elem declare func $f)
+                    //
+                    // Il rend ref.func valide, mais n’initialise aucune table.
+                    if (index < tokens.Count && tokens[index] == "declare")
+                    {
+                        segment.IsActive = false;
+                        index++;
 
-        if (
-            index < tokens.Count
-            && tokens[index] == "func"
-        )
-        {
-            index++;
-        }
+                        if (index < tokens.Count && tokens[index] == "func")
+                        {
+                            index++;
+                        }
 
-        while (
-            index < tokens.Count
-            && tokens[index] != ")"
-        )
-        {
-            if (
-                tokens[index].StartsWith(
-                    "$",
-                    StringComparison.Ordinal
-                )
-                || int.TryParse(
-                    tokens[index],
-                    out _
-                )
-            )
-            {
-                segment.FunctionTargets.Add(
-                    tokens[index]
-                );
-            }
+                        while (index < tokens.Count && tokens[index] != ")")
+                        {
+                            if (
+                                tokens[index].StartsWith("$", StringComparison.Ordinal)
+                                || int.TryParse(tokens[index], out _)
+                            )
+                            {
+                                segment.FunctionTargets.Add(tokens[index]);
+                            }
 
-            index++;
-        }
+                            index++;
+                        }
 
-        ExpectToken(
-            tokens,
-            ref index,
-            ")"
-        );
+                        ExpectToken(tokens, ref index, ")");
 
-        module.ElementSegments.Add(
-            segment
-        );
+                        module.ElementSegments.Add(segment);
 
-        Log(
-            "📋 Declarative elem: "
-            + string.Join(
-                ", ",
-                segment.FunctionTargets
-            )
-        );
+                        Log("📋 Declarative elem: " + string.Join(", ", segment.FunctionTargets));
 
-        continue;
-    }
+                        continue;
+                    }
 
-    // Table explicite optionnelle :
-    // (elem (table 0) (i32.const 0) ...)
-    if (
-        index + 1 < tokens.Count
-        && tokens[index] == "("
-        && tokens[index + 1] == "table"
-    )
-    {
-        index += 2;
+                    // Table explicite optionnelle :
+                    // (elem (table 0) (i32.const 0) ...)
+                    if (
+                        index + 1 < tokens.Count
+                        && tokens[index] == "("
+                        && tokens[index + 1] == "table"
+                    )
+                    {
+                        index += 2;
 
-        if (
-            index >= tokens.Count
-            || !int.TryParse(
-                tokens[index],
-                out int tableIndex
-            )
-        )
-        {
-            throw new NotSupportedException(
-                "Only numeric table indices are supported "
-                + "in active element segments."
-            );
-        }
+                        if (
+                            index >= tokens.Count
+                            || !int.TryParse(tokens[index], out int tableIndex)
+                        )
+                        {
+                            throw new NotSupportedException(
+                                "Only numeric table indices are supported "
+                                    + "in active element segments."
+                            );
+                        }
 
-        segment.TableIndex = tableIndex;
-        index++;
+                        segment.TableIndex = tableIndex;
+                        index++;
 
-        ExpectToken(
-            tokens,
-            ref index,
-            ")"
-        );
+                        ExpectToken(tokens, ref index, ")");
 
-        if (segment.TableIndex != 0)
-        {
-            throw new NotSupportedException(
-                "Multiple tables are not supported: "
-                + $"element segment targets table {segment.TableIndex}."
-            );
-        }
-    }
+                        if (segment.TableIndex != 0)
+                        {
+                            throw new NotSupportedException(
+                                "Multiple tables are not supported: "
+                                    + $"element segment targets table {segment.TableIndex}."
+                            );
+                        }
+                    }
 
-    // Offset actif obligatoire :
-    // (i32.const N)
-    if (
-        index + 1 >= tokens.Count
-        || tokens[index] != "("
-        || tokens[index + 1] != "i32.const"
-    )
-    {
-        // Segment passif ou forme non encore supportée.
-        while (
-            index < tokens.Count
-            && tokens[index] != ")"
-        )
-        {
-            index++;
-        }
+                    // Offset actif obligatoire :
+                    // (i32.const N)
+                    if (
+                        index + 1 >= tokens.Count
+                        || tokens[index] != "("
+                        || tokens[index + 1] != "i32.const"
+                    )
+                    {
+                        // Segment passif ou forme non encore supportée.
+                        while (index < tokens.Count && tokens[index] != ")")
+                        {
+                            index++;
+                        }
 
-        ExpectToken(
-            tokens,
-            ref index,
-            ")"
-        );
+                        ExpectToken(tokens, ref index, ")");
 
-        segment.IsActive = false;
+                        segment.IsActive = false;
 
-        module.ElementSegments.Add(
-            segment
-        );
+                        module.ElementSegments.Add(segment);
 
-        Log(
-            "⚠️ Passive or unsupported elem segment ignored."
-        );
+                        Log("⚠️ Passive or unsupported elem segment ignored.");
 
-        continue;
-    }
+                        continue;
+                    }
 
-    index += 2;
+                    index += 2;
 
-    if (
-        index >= tokens.Count
-        || !int.TryParse(
-            tokens[index],
-            out int offset
-        )
-    )
-    {
-        throw new NotSupportedException(
-            "Only constant i32 element offsets are supported."
-        );
-    }
+                    if (index >= tokens.Count || !int.TryParse(tokens[index], out int offset))
+                    {
+                        throw new NotSupportedException(
+                            "Only constant i32 element offsets are supported."
+                        );
+                    }
 
-    segment.Offset = offset;
-    segment.IsActive = true;
-    index++;
+                    segment.Offset = offset;
+                    segment.IsActive = true;
+                    index++;
 
-    ExpectToken(
-        tokens,
-        ref index,
-        ")"
-    );
+                    ExpectToken(tokens, ref index, ")");
 
-    // Mot-clé optionnel dans :
-    // (elem (i32.const 0) func $f1 $f2)
-    if (
-        index < tokens.Count
-        && tokens[index] == "func"
-    )
-    {
-        index++;
-    }
+                    // Mot-clé optionnel dans :
+                    // (elem (i32.const 0) func $f1 $f2)
+                    if (index < tokens.Count && tokens[index] == "func")
+                    {
+                        index++;
+                    }
 
-    while (
-        index < tokens.Count
-        && tokens[index] != ")"
-    )
-    {
-        // Forme simple : $f ou 0
-        if (
-            tokens[index].StartsWith(
-                "$",
-                StringComparison.Ordinal
-            )
-            || int.TryParse(
-                tokens[index],
-                out _
-            )
-        )
-        {
-            segment.FunctionTargets.Add(
-                tokens[index]
-            );
+                    while (index < tokens.Count && tokens[index] != ")")
+                    {
+                        // Forme simple : $f ou 0
+                        if (
+                            tokens[index].StartsWith("$", StringComparison.Ordinal)
+                            || int.TryParse(tokens[index], out _)
+                        )
+                        {
+                            segment.FunctionTargets.Add(tokens[index]);
 
-            index++;
-            continue;
-        }
+                            index++;
+                            continue;
+                        }
 
-        // Forme explicite :
-        // (ref.func $f)
-        if (
-            index + 2 < tokens.Count
-            && tokens[index] == "("
-            && tokens[index + 1] == "ref.func"
-        )
-        {
-            index += 2;
+                        // Forme explicite :
+                        // (ref.func $f)
+                        if (
+                            index + 2 < tokens.Count
+                            && tokens[index] == "("
+                            && tokens[index + 1] == "ref.func"
+                        )
+                        {
+                            index += 2;
 
-            segment.FunctionTargets.Add(
-                tokens[index]
-            );
+                            segment.FunctionTargets.Add(tokens[index]);
 
-            index++;
+                            index++;
 
-            ExpectToken(
-                tokens,
-                ref index,
-                ")"
-            );
+                            ExpectToken(tokens, ref index, ")");
 
-            continue;
-        }
+                            continue;
+                        }
 
-        throw new NotSupportedException(
-            $"Unsupported element segment token: {tokens[index]}"
-        );
-    }
+                        throw new NotSupportedException(
+                            $"Unsupported element segment token: {tokens[index]}"
+                        );
+                    }
 
-    ExpectToken(
-        tokens,
-        ref index,
-        ")"
-    );
+                    ExpectToken(tokens, ref index, ")");
 
-    module.ElementSegments.Add(
-        segment
-    );
+                    module.ElementSegments.Add(segment);
 
-    Log(
-        $"📋 Active elem: table={segment.TableIndex}, "
-        + $"offset={segment.Offset}, functions=["
-        + string.Join(
-            ", ",
-            segment.FunctionTargets
-        )
-        + "]"
-    );
-}
+                    Log(
+                        $"📋 Active elem: table={segment.TableIndex}, "
+                            + $"offset={segment.Offset}, functions=["
+                            + string.Join(", ", segment.FunctionTargets)
+                            + "]"
+                    );
+                }
                 else
                 {
                     index = start;
@@ -1688,7 +1607,11 @@ PopulateFunctionSignature(
             "f64.max",
         };
 
-        private void PopulateFunctionSignature(List<string> tokens, WasmFunction func ,int? targetFunctionOrdinal = null)
+        private void PopulateFunctionSignature(
+            List<string> tokens,
+            WasmFunction func,
+            int? targetFunctionOrdinal = null
+        )
         {
             // reset metadata collected from textual header scan
             func.ParamNames.Clear();
@@ -1697,7 +1620,7 @@ PopulateFunctionSignature(
             func.ResultTypes.Clear();
 
             int watModuleDepth = 0;
-int currentFunctionOrdinal = 0;
+            int currentFunctionOrdinal = 0;
             for (int i = 0; i + 1 < tokens.Count; i++)
             {
                 if (tokens[i] == ")")
@@ -1726,56 +1649,44 @@ int currentFunctionOrdinal = 0;
                     continue;
                 }
 
- int parsedFunctionOrdinal =
-    currentFunctionOrdinal;
+                int parsedFunctionOrdinal = currentFunctionOrdinal;
 
-currentFunctionOrdinal++;
+                currentFunctionOrdinal++;
 
-int p = i + 2;
+                int p = i + 2;
 
-string? parsedFunctionName = null;
+                string? parsedFunctionName = null;
 
-if (
-    p < tokens.Count
-    && tokens[p].StartsWith(
-        "$",
-        StringComparison.Ordinal
-    )
-)
-{
-    parsedFunctionName = tokens[p];
-    p++;
-}
+                if (p < tokens.Count && tokens[p].StartsWith("$", StringComparison.Ordinal))
+                {
+                    parsedFunctionName = tokens[p];
+                    p++;
+                }
 
-bool matchesRequestedFunction;
+                bool matchesRequestedFunction;
 
-if (targetFunctionOrdinal.HasValue)
-{
-    // Pour le WAT original, la position est fiable même si
-    // la fonction n’a pas de nom explicite.
-    matchesRequestedFunction =
-        parsedFunctionOrdinal
-        == targetFunctionOrdinal.Value;
-}
-else if (!string.IsNullOrEmpty(func.Name))
-{
-    // Pour un texte contenant des noms explicites.
-    matchesRequestedFunction =
-        parsedFunctionName
-        == func.Name;
-}
-else
-{
-    // Cas d’un module temporaire Binaryen contenant
-    // normalement une seule fonction définie.
-    matchesRequestedFunction =
-        parsedFunctionOrdinal == 0;
-}
+                if (targetFunctionOrdinal.HasValue)
+                {
+                    // Pour le WAT original, la position est fiable même si
+                    // la fonction n’a pas de nom explicite.
+                    matchesRequestedFunction = parsedFunctionOrdinal == targetFunctionOrdinal.Value;
+                }
+                else if (!string.IsNullOrEmpty(func.Name))
+                {
+                    // Pour un texte contenant des noms explicites.
+                    matchesRequestedFunction = parsedFunctionName == func.Name;
+                }
+                else
+                {
+                    // Cas d’un module temporaire Binaryen contenant
+                    // normalement une seule fonction définie.
+                    matchesRequestedFunction = parsedFunctionOrdinal == 0;
+                }
 
-if (!matchesRequestedFunction)
-{
-    continue;
-}              
+                if (!matchesRequestedFunction)
+                {
+                    continue;
+                }
 
                 func.Name ??= parsedFunctionName;
                 int parsedParamCount = 0;
@@ -2293,166 +2204,350 @@ if (!matchesRequestedFunction)
 
         // ---------------- tokenizer & parser ----------------
 
-private static string RemoveWatComments(
-    string wat
-)
-{
-    var result = new System.Text.StringBuilder(
-        wat.Length
-    );
-
-    int index = 0;
-    bool insideString = false;
-
-    while (index < wat.Length)
-    {
-        char current = wat[index];
-
-        // Conserver entièrement les chaînes de caractères.
-        if (insideString)
+        private static string RemoveWatComments(string wat)
         {
-            result.Append(current);
+            var result = new System.Text.StringBuilder(wat.Length);
 
-            if (
-                current == '\\'
-                && index + 1 < wat.Length
-            )
+            int index = 0;
+            bool insideString = false;
+
+            while (index < wat.Length)
             {
-                index++;
-                result.Append(wat[index]);
-            }
-            else if (current == '"')
-            {
-                insideString = false;
-            }
+                char current = wat[index];
 
-            index++;
-            continue;
-        }
-
-        if (current == '"')
-        {
-            insideString = true;
-            result.Append(current);
-            index++;
-            continue;
-        }
-
-        // Commentaire de ligne WAT :
-        // ;; commentaire
-        if (
-            current == ';'
-            && index + 1 < wat.Length
-            && wat[index + 1] == ';'
-        )
-        {
-            index += 2;
-
-            while (
-                index < wat.Length
-                && wat[index] != '\n'
-                && wat[index] != '\r'
-            )
-            {
-                index++;
-            }
-
-            // Conserver le saut de ligne afin de ne pas
-            // concaténer deux tokens.
-            result.Append(' ');
-            continue;
-        }
-
-        // Commentaire de bloc WAT, potentiellement imbriqué :
-        // (; commentaire ;)
-        if (
-            current == '('
-            && index + 1 < wat.Length
-            && wat[index + 1] == ';'
-        )
-        {
-            int commentDepth = 1;
-            index += 2;
-
-            while (
-                index < wat.Length
-                && commentDepth > 0
-            )
-            {
-                if (
-                    index + 1 < wat.Length
-                    && wat[index] == '('
-                    && wat[index + 1] == ';'
-                )
+                // Conserver entièrement les chaînes de caractères.
+                if (insideString)
                 {
-                    commentDepth++;
-                    index += 2;
+                    result.Append(current);
+
+                    if (current == '\\' && index + 1 < wat.Length)
+                    {
+                        index++;
+                        result.Append(wat[index]);
+                    }
+                    else if (current == '"')
+                    {
+                        insideString = false;
+                    }
+
+                    index++;
                     continue;
                 }
 
-                if (
-                    index + 1 < wat.Length
-                    && wat[index] == ';'
-                    && wat[index + 1] == ')'
-                )
+                if (current == '"')
                 {
-                    commentDepth--;
-                    index += 2;
+                    insideString = true;
+                    result.Append(current);
+                    index++;
                     continue;
                 }
 
+                // Commentaire de ligne WAT :
+                // ;; commentaire
+                if (current == ';' && index + 1 < wat.Length && wat[index + 1] == ';')
+                {
+                    index += 2;
+
+                    while (index < wat.Length && wat[index] != '\n' && wat[index] != '\r')
+                    {
+                        index++;
+                    }
+
+                    // Conserver le saut de ligne afin de ne pas
+                    // concaténer deux tokens.
+                    result.Append(' ');
+                    continue;
+                }
+
+                // Commentaire de bloc WAT, potentiellement imbriqué :
+                // (; commentaire ;)
+                if (current == '(' && index + 1 < wat.Length && wat[index + 1] == ';')
+                {
+                    int commentDepth = 1;
+                    index += 2;
+
+                    while (index < wat.Length && commentDepth > 0)
+                    {
+                        if (index + 1 < wat.Length && wat[index] == '(' && wat[index + 1] == ';')
+                        {
+                            commentDepth++;
+                            index += 2;
+                            continue;
+                        }
+
+                        if (index + 1 < wat.Length && wat[index] == ';' && wat[index + 1] == ')')
+                        {
+                            commentDepth--;
+                            index += 2;
+                            continue;
+                        }
+
+                        index++;
+                    }
+
+                    if (commentDepth != 0)
+                    {
+                        throw new InvalidOperationException("Unterminated WAT block comment.");
+                    }
+
+                    // Empêcher la concaténation des tokens voisins.
+                    result.Append(' ');
+                    continue;
+                }
+
+                result.Append(current);
                 index++;
             }
 
-            if (commentDepth != 0)
+            if (insideString)
             {
-                throw new InvalidOperationException(
-                    "Unterminated WAT block comment."
+                throw new InvalidOperationException("Unterminated string in WAT input.");
+            }
+
+            return result.ToString();
+        }
+
+        private List<string> Tokenize(string wat)
+        {
+            // Preserve quoted WAT strings as single tokens, including spaces, parentheses
+            // and escaped quotes. Data bytes themselves are read from the validated binary.
+            string text = RemoveWatComments(wat);
+            var result = new List<string>();
+            int i = 0;
+            while (i < text.Length)
+            {
+                if (char.IsWhiteSpace(text[i]))
+                {
+                    i++;
+                    continue;
+                }
+                if (text[i] == '(' || text[i] == ')')
+                {
+                    result.Add(text[i++].ToString());
+                    continue;
+                }
+                int start = i;
+                if (text[i] == '"')
+                {
+                    i++;
+                    bool closed = false;
+                    while (i < text.Length)
+                    {
+                        char c = text[i++];
+                        if (c == '\\')
+                        {
+                            if (i >= text.Length)
+                                throw new FormatException("Truncated WAT escape.");
+                            i++;
+                        }
+                        else if (c == '"')
+                        {
+                            closed = true;
+                            break;
+                        }
+                    }
+                    if (!closed)
+                        throw new FormatException("Unterminated WAT string.");
+                }
+                else
+                {
+                    while (
+                        i < text.Length
+                        && !char.IsWhiteSpace(text[i])
+                        && text[i] != '('
+                        && text[i] != ')'
+                        && text[i] != '"'
+                    )
+                        i++;
+                }
+                result.Add(text.Substring(start, i - start));
+            }
+            return result;
+        }
+
+        // Read only the memory and data sections of the binary already produced
+        // by wat2wasm. No native-wrapper change and no WAT string unescaping needed.
+        private static void ParseInitialMemoryFromBinary(string path, WasmModule module)
+        {
+            if (module.Imports.Any(i => i.Kind == WasmImportKind.Memory))
+                throw new NotSupportedException(
+                    "Imported memory initialization requires an explicit host-memory model; "
+                        + "this version supports module-defined memory only."
                 );
-            }
 
-            // Empêcher la concaténation des tokens voisins.
-            result.Append(' ');
-            continue;
+            var bytes = File.ReadAllBytes(path);
+            var reader = new InitialMemoryReader(bytes, 0, bytes.Length);
+            byte[] header = { 0, 97, 115, 109, 1, 0, 0, 0 };
+            foreach (byte expected in header)
+                if (reader.Byte() != expected)
+                    throw new FormatException("Invalid wasm header.");
+            module.HasDefinedMemory = false;
+            module.InitialMemoryPages = 0;
+            module.DataSegments.Clear();
+            bool seenMemory = false,
+                seenData = false;
+            while (!reader.End)
+            {
+                byte sectionId = reader.Byte();
+                var section = reader.Section();
+                if (sectionId == 5)
+                {
+                    if (seenMemory)
+                        throw new FormatException("Duplicate memory section.");
+                    seenMemory = true;
+                    uint count = section.U32();
+                    if (count > 1)
+                        throw new NotSupportedException("Multiple memories are unsupported.");
+                    if (count == 1)
+                    {
+                        uint flags = section.U32();
+                        if (flags > 1)
+                            throw new NotSupportedException(
+                                "Shared/memory64/custom-page memory unsupported."
+                            );
+                        uint min = section.U32();
+                        uint max = flags == 1 ? section.U32() : 65536;
+                        if (min > max || max > 65536)
+                            throw new FormatException("Invalid wasm32 limits.");
+                        module.HasDefinedMemory = true;
+                        module.InitialMemoryPages = checked((int)min);
+                    }
+                    section.RequireEnd();
+                }
+                else if (sectionId == 11)
+                {
+                    if (seenData)
+                        throw new FormatException("Duplicate data section.");
+                    seenData = true;
+                    uint count = section.U32();
+                    for (uint i = 0; i < count; i++)
+                    {
+                        uint flags = section.U32();
+                        if (flags == 1)
+                            throw new NotSupportedException(
+                                "Passive data segments are not supported yet."
+                            );
+                        if (flags != 0 && flags != 2)
+                            throw new NotSupportedException("Unsupported data segment encoding.");
+                        uint memory = flags == 2 ? section.U32() : 0;
+                        if (memory != 0)
+                            throw new NotSupportedException("Only memory 0 is supported.");
+                        if (section.Byte() != 0x41)
+                            throw new NotSupportedException(
+                                "Data offset must be an i32.const expression."
+                            );
+                        uint offset = unchecked((uint)section.I32());
+                        if (section.Byte() != 0x0b)
+                            throw new NotSupportedException(
+                                "Extended data offset expressions unsupported."
+                            );
+                        byte[] payload = section.Vector();
+                        ulong memoryBytes = (ulong)module.InitialMemoryPages * 65536UL;
+                        if (
+                            !module.HasDefinedMemory
+                            || (ulong)offset + (ulong)payload.Length > memoryBytes
+                        )
+                            throw new InvalidOperationException(
+                                $"Active data segment {i} is out of bounds: offset={offset}, "
+                                    + $"length={payload.Length}, memoryBytes={memoryBytes}. Instantiation would trap."
+                            );
+                        module.DataSegments.Add(
+                            new WasmDataSegment { Offset = offset, Bytes = payload }
+                        );
+                    }
+                    section.RequireEnd();
+                }
+            }
         }
 
-        result.Append(current);
-        index++;
-    }
+        private sealed class InitialMemoryReader
+        {
+            private readonly byte[] bytes;
+            private int position;
+            private readonly int end;
 
-    if (insideString)
-    {
-        throw new InvalidOperationException(
-            "Unterminated string in WAT input."
-        );
-    }
+            public InitialMemoryReader(byte[] bytes, int start, int end)
+            {
+                this.bytes = bytes;
+                position = start;
+                this.end = end;
+            }
 
-    return result.ToString();
-}
+            public bool End => position == end;
 
-private List<string> Tokenize(
-    string wat
-)
-{
-    string withoutComments =
-        RemoveWatComments(wat);
+            public byte Byte()
+            {
+                if (position >= end)
+                    throw new FormatException("Truncated wasm section.");
+                return bytes[position++];
+            }
 
-    return new List<string>(
-        withoutComments
-            .Replace("(", " ( ")
-            .Replace(")", " ) ")
-            .Split(
-                new[]
+            public uint U32()
+            {
+                uint value = 0;
+                for (int i = 0; i < 5; i++)
                 {
-                    ' ',
-                    '\n',
-                    '\r',
-                    '\t',
-                },
-                StringSplitOptions.RemoveEmptyEntries
-            )
-    );
-}
+                    byte b = Byte();
+                    if (i == 4 && (b & 0xf0) != 0)
+                        throw new FormatException("Invalid u32 LEB128.");
+                    value |= (uint)(b & 0x7f) << (7 * i);
+                    if ((b & 0x80) == 0)
+                        return value;
+                }
+                throw new FormatException("Invalid u32 LEB128.");
+            }
+
+            public int I32()
+            {
+                long value = 0;
+                for (int i = 0; i < 5; i++)
+                {
+                    byte b = Byte();
+                    if (i == 4 && ((b & 0x80) != 0 || ((b & 0x78) != 0 && (b & 0x78) != 0x78)))
+                        throw new FormatException("Invalid i32 LEB128.");
+                    int shift = 7 * (i + 1);
+                    value |= (long)(b & 0x7f) << (7 * i);
+                    if ((b & 0x80) == 0)
+                    {
+                        if ((b & 0x40) != 0)
+                            value |= -1L << shift;
+                        return unchecked((int)value);
+                    }
+                }
+                throw new FormatException("Invalid i32 LEB128.");
+            }
+
+            private int Length()
+            {
+                uint length = U32();
+                if (length > (uint)(end - position))
+                    throw new FormatException("Truncated wasm vector.");
+                return (int)length;
+            }
+
+            public InitialMemoryReader Section()
+            {
+                int length = Length();
+                var child = new InitialMemoryReader(bytes, position, position + length);
+                position += length;
+                return child;
+            }
+
+            public byte[] Vector()
+            {
+                int length = Length();
+                var result = new byte[length];
+                Buffer.BlockCopy(bytes, position, result, 0, length);
+                position += length;
+                return result;
+            }
+
+            public void RequireEnd()
+            {
+                if (!End)
+                    throw new FormatException("Unexpected bytes at end of wasm section.");
+            }
+        }
 
         private static List<WasmNode> FlattenExecutableBody(List<WasmNode> nodes)
         {
@@ -3157,54 +3252,36 @@ private List<string> Tokenize(
                         };
                     }
                     if (op == "table.fill")
-{
-    return new TableOpNode
-    {
-        Op = op,
+                    {
+                        return new TableOpNode
+                        {
+                            Op = op,
 
-        // table.fill reçoit :
-        // destination, valeur, longueur
-        Destination =
-            exprs.Count >= 1
-                ? exprs[0]
-                : null,
+                            // table.fill reçoit :
+                            // destination, valeur, longueur
+                            Destination = exprs.Count >= 1 ? exprs[0] : null,
 
-        Value =
-            exprs.Count >= 2
-                ? exprs[1]
-                : null,
+                            Value = exprs.Count >= 2 ? exprs[1] : null,
 
-        Length =
-            exprs.Count >= 3
-                ? exprs[2]
-                : null,
-    };
-}
+                            Length = exprs.Count >= 3 ? exprs[2] : null,
+                        };
+                    }
 
-if (op == "table.copy")
-{
-    return new TableOpNode
-    {
-        Op = op,
+                    if (op == "table.copy")
+                    {
+                        return new TableOpNode
+                        {
+                            Op = op,
 
-        // table.copy reçoit :
-        // destination, source, longueur
-        Destination =
-            exprs.Count >= 1
-                ? exprs[0]
-                : null,
+                            // table.copy reçoit :
+                            // destination, source, longueur
+                            Destination = exprs.Count >= 1 ? exprs[0] : null,
 
-        Source =
-            exprs.Count >= 2
-                ? exprs[1]
-                : null,
+                            Source = exprs.Count >= 2 ? exprs[1] : null,
 
-        Length =
-            exprs.Count >= 3
-                ? exprs[2]
-                : null,
-    };
-}
+                            Length = exprs.Count >= 3 ? exprs[2] : null,
+                        };
+                    }
 
                     return new RawInstructionNode { Instruction = op };
                 }
@@ -3275,14 +3352,14 @@ if (op == "table.copy")
             return false;
         }
 
-private static bool IsTableOp(string op) =>
-    op
-        is "table.get"
-        or "table.set"
-        or "table.size"
-        or "table.grow"
-        or "table.fill"
-        or "table.copy";
+        private static bool IsTableOp(string op) =>
+            op
+                is "table.get"
+                    or "table.set"
+                    or "table.size"
+                    or "table.grow"
+                    or "table.fill"
+                    or "table.copy";
 
         private static void ParseOffsetAlign(
             List<string> tokens,
@@ -3455,15 +3532,26 @@ private static bool IsTableOp(string op) =>
 
         // ===== Globals =====
 
+        [DllImport(
+    "libbinaryenwrapper",
+    CallingConvention = CallingConvention.Cdecl
+)]
+private static extern int GetGlobalIsImportedByIndex(
+    IntPtr module,
+    int index
+);
+
         [DllImport("libbinaryenwrapper", CallingConvention = CallingConvention.Cdecl)]
         private static extern int GetGlobalCount(IntPtr module);
 
         [DllImport("libbinaryenwrapper", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr GetGlobalNameByIndex(IntPtr module, int index); // owned by Binaryen (do not free)
 
-        [DllImport("libbinaryenwrapper", CallingConvention = CallingConvention.Cdecl)]
-        [return: MarshalAs(UnmanagedType.I1)]
-        private static extern bool GetGlobalIsMutableByIndex(IntPtr module, int index);
+[DllImport("libbinaryenwrapper", CallingConvention = CallingConvention.Cdecl)]
+private static extern int GetGlobalIsMutableByIndex(
+    IntPtr module,
+    int index
+);
 
         [DllImport("libbinaryenwrapper", CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr GetGlobalTypeByIndex(IntPtr module, int index); // returns "i32"/"i64"/"f32"/"f64" as strdup'ed (or owned: depends on your wrapper)

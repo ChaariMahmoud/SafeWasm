@@ -21,42 +21,24 @@ namespace WasmToBoogie.Conversion
             public bool UsesTable;
         }
 
-        public static (PreludeSection sections, bool enableMemory) ComputeSections(WasmModule m)
-        {
-            var u = Analyze(m);
+public static (PreludeSection sections, bool enableMemory)
+    ComputeSections(WasmModule m)
+{
+    var sections =
+        PreludeSection.CoreGlobals
+        | PreludeSection.StackOps
+        | PreludeSection.Memory
+        | PreludeSection.Nondet
+        | PreludeSection.BoolCasts
+        | PreludeSection.NumericCasts
+        | PreludeSection.Math
+        | PreludeSection.Bitwise
+        | PreludeSection.IntOps
+        | PreludeSection.IntUnaryOps
+        | PreludeSection.Table;
 
-            // Chez toi: CoreGlobals + StackOps quasi obligatoires
-            var s = PreludeSection.None;
-
-            if (u.UsesCoreGlobals)
-                s |= PreludeSection.CoreGlobals;
-            if (u.UsesStackOps)
-                s |= PreludeSection.StackOps;
-
-            if (u.UsesMemory)
-                s |= PreludeSection.Memory;
-            if (u.UsesNondet)
-                s |= PreludeSection.Nondet;
-            if (u.UsesBoolCasts)
-                s |= PreludeSection.BoolCasts;
-            if (u.UsesNumericCasts)
-                s |= PreludeSection.NumericCasts;
-            if (u.UsesMath)
-                s |= PreludeSection.Math;
-            if (u.UsesBitwise)
-                s |= PreludeSection.Bitwise;
-            if (u.UsesIntOps)
-                s |= PreludeSection.IntOps;
-            if (u.UsesIntUnaryOps)
-                s |= PreludeSection.IntUnaryOps;
-            if (u.UsesTable)
-                s |= PreludeSection.Table;
-
-            // EnableMemory doit être cohérent avec la présence de la section
-            bool enableMemory = u.UsesMemory;
-
-            return (s, enableMemory);
-        }
+    return (sections, true);
+}
 
         private static Usage Analyze(WasmModule m)
         {

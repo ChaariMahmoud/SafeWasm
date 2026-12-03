@@ -1,0 +1,16 @@
+>>> Becoming sentient   [-4.78E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_numeric_roundtrip.bpl
+>>> Starting resolution   [0.0719234 s]
+>>> Starting typechecking   [0.109743 s]
+Coalescing blocks...
+Inlining...
+
+Verifying Test_BV_05_CastOnly ...
+>>> Starting implementation verification   [0.2830229 s]
+>>> Starting live variable analysis   [0.2964209 s]
+[TRACE] Using prover: z3
+>>> Finished implementation verification   [0.458238 s]
+  [0.063 s, solver resource count: 21409, 1 proof obligation]  verified
+
+Boogie program verifier finished with 1 verified, 0 errors

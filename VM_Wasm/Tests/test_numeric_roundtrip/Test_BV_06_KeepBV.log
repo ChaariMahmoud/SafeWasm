@@ -1,0 +1,19 @@
+>>> Becoming sentient   [-4.95E-05 s]
+Parsing vm_wasm_contracts.bpl
+Parsing test_numeric_roundtrip.bpl
+>>> Starting resolution   [0.0749233 s]
+>>> Starting typechecking   [0.1123601 s]
+Coalescing blocks...
+Inlining...
+
+Verifying Test_BV_06_KeepBV ...
+>>> Starting implementation verification   [0.2836646 s]
+>>> Starting live variable analysis   [0.2952806 s]
+[TRACE] Using prover: z3
+>>> Finished implementation verification   [120.4624368 s]
+  [120.053 s, solver resource count: 53096387, 1 proof obligation]  error
+test_numeric_roundtrip.bpl(93,3): Error: this assertion could not be proved
+Execution trace:
+    test_numeric_roundtrip.bpl(90,9): anon0
+
+Boogie program verifier finished with 0 verified, 1 error

@@ -12,22 +12,21 @@ namespace WasmToBoogie.Parser.Ast
 
     public abstract class WasmNode { }
 
-public enum WasmReferenceKind
-{
-    Func,
-    Extern,
-}
+    public enum WasmReferenceKind
+    {
+        Func,
+        Extern,
+    }
 
-public class RefNullNode : WasmNode
-{
-    public WasmReferenceKind Kind { get; set; }
-}
+    public class RefNullNode : WasmNode
+    {
+        public WasmReferenceKind Kind { get; set; }
+    }
 
-public class RefFuncNode : WasmNode
-{
-    
-    public string Target { get; set; } = "";
-}    
+    public class RefFuncNode : WasmNode
+    {
+        public string Target { get; set; } = "";
+    }
 
     public class ConstNode : WasmNode
     {
@@ -162,49 +161,60 @@ public class RefFuncNode : WasmNode
         public WasmNode Cond { get; set; } // condition (nonzero = true)
     }
 
-public class WasmFunction
+    public class WasmFunction
+    {
+        public string? Name { get; set; }
+
+        public List<WasmNode> Body { get; set; } = new();
+
+        public int ParamCount { get; set; } = 0;
+        public int LocalCount { get; set; } = 0;
+        public int ResultCount { get; set; }
+
+        public Dictionary<string, int> LocalIndexByName { get; set; } = new();
+
+        public List<string?> ParamNames { get; set; } = new();
+
+        public List<WasmValueType> ParamTypes { get; set; } = new();
+
+        // Types des variables locales, sans inclure les paramètres.
+        public List<WasmValueType> LocalTypes { get; set; } = new();
+
+        public List<WasmValueType> ResultTypes { get; set; } = new();
+    }
+
+public class WasmGlobal
 {
+    public int Index { get; set; }
     public string? Name { get; set; }
 
-    public List<WasmNode> Body { get; set; } = new();
+    public bool IsMutable { get; set; }
+    public bool IsImported { get; set; }
 
-    public int ParamCount { get; set; } = 0;
-    public int LocalCount { get; set; } = 0;
-    public int ResultCount { get; set; }
-
-    public Dictionary<string, int> LocalIndexByName { get; set; } = new();
-
-    public List<string?> ParamNames { get; set; } = new();
-
-    public List<WasmValueType> ParamTypes { get; set; } = new();
-
-    // Types des variables locales, sans inclure les paramètres.
-    public List<WasmValueType> LocalTypes { get; set; } = new();
-
-    public List<WasmValueType> ResultTypes { get; set; } = new();
+    public string ValType { get; set; }
+    public string? InitConst { get; set; }
 }
 
-    public class WasmGlobal
+    // Active segments for a single, module-defined wasm32 memory.
+    public class WasmDataSegment
     {
-        public int Index { get; set; }
-        public string? Name { get; set; }
-        public bool IsMutable { get; set; }
-        public string ValType { get; set; }
-        public string? InitConst { get; set; }
+        public uint Offset { get; set; }
+        public byte[] Bytes { get; set; } = System.Array.Empty<byte>();
     }
 
     public class WasmModule
     {
+        public bool HasDefinedMemory { get; set; }
+        public List<WasmDataSegment> DataSegments { get; } = new();
         public bool HasTable { get; set; } = false;
 
-public int InitialTableSize { get; set; } = 0;
+        public int InitialTableSize { get; set; } = 0;
 
-public List<WasmElementSegment> ElementSegments { get; set; } = new();
+        public List<WasmElementSegment> ElementSegments { get; set; } = new();
 
-public int? MaximumTableSize { get; set; } = null;
+        public int? MaximumTableSize { get; set; } = null;
 
-public WasmReferenceKind TableReferenceKind { get; set; }
-    = WasmReferenceKind.Func;
+        public WasmReferenceKind TableReferenceKind { get; set; } = WasmReferenceKind.Func;
         public List<WasmFuncType> Types { get; set; } = new();
         public int InitialMemoryPages { get; set; } = 0;
         public List<WasmGlobal> Globals { get; } = new();
@@ -235,20 +245,20 @@ public WasmReferenceKind TableReferenceKind { get; set; }
     }
 
     public class WasmElementSegment
-{
-    public string? Name { get; set; }
+    {
+        public string? Name { get; set; }
 
-    // Une seule table est actuellement supportée.
-    public int TableIndex { get; set; } = 0;
+        // Une seule table est actuellement supportée.
+        public int TableIndex { get; set; } = 0;
 
-    public bool IsActive { get; set; } = false;
+        public bool IsActive { get; set; } = false;
 
-    // Offset constant i32 pour cette première version.
-    public int Offset { get; set; } = 0;
+        // Offset constant i32 pour cette première version.
+        public int Offset { get; set; } = 0;
 
-    // Noms ou indices des fonctions.
-    public List<string> FunctionTargets { get; set; } = new();
-}
+        // Noms ou indices des fonctions.
+        public List<string> FunctionTargets { get; set; } = new();
+    }
 
     public class MemoryOpNode : WasmNode
     {
@@ -261,26 +271,26 @@ public WasmReferenceKind TableReferenceKind { get; set; }
         public int MemoryIndex { get; set; } = 0;
     }
 
-public class TableOpNode : WasmNode
-{
-    public string Op { get; set; } = "";
+    public class TableOpNode : WasmNode
+    {
+        public string Op { get; set; } = "";
 
-    // table.get / table.set
-    public WasmNode? Index { get; set; }
+        // table.get / table.set
+        public WasmNode? Index { get; set; }
 
-    // table.set / table.grow / table.fill
-    public WasmNode? Value { get; set; }
+        // table.set / table.grow / table.fill
+        public WasmNode? Value { get; set; }
 
-    // table.grow
-    public WasmNode? Delta { get; set; }
+        // table.grow
+        public WasmNode? Delta { get; set; }
 
-    // table.fill / table.copy
-    public WasmNode? Destination { get; set; }
+        // table.fill / table.copy
+        public WasmNode? Destination { get; set; }
 
-    public WasmNode? Source { get; set; }
+        public WasmNode? Source { get; set; }
 
-    public WasmNode? Length { get; set; }
-}
+        public WasmNode? Length { get; set; }
+    }
 
     public enum LinkingMode
     {
